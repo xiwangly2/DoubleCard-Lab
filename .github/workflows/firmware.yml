@@ -1,0 +1,57 @@
+name: DoubleCard firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: doublecard-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run host simulations and Web tests
+        run: python3 tools/test.py
+
+      - name: Select firmware version
+        id: version
+        run: echo "value=$(date -u +%Y%m%d.%H%M)" >> "$GITHUB_OUTPUT"
+
+      - name: Compile ESP32-C3 dual ML307A with ESP-IDF v6.1.1
+        env:
+          PROJECT_VER: ${{ steps.version.outputs.value }}
+          IDF_IMAGE: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
+        run: |
+          docker run --rm -v "$PWD/idf:/project" -w /project \
+            -e IDF_TARGET=esp32c3 -e PROJECT_VER "$IDF_IMAGE" \
+            idf.py -B build-lab -DIDF_TARGET=esp32c3 -DSDKCONFIG=build-lab/sdkconfig \
+            '-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.dual' build
+
+      - name: Validate firmware, package and check the install bundle
+        run: |
+          python3 tools/package.py
+          python3 dist/install.py --check
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Upload C3-AA firmware
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: DoubleCard-Lab-C3-AA-${{ steps.version.outputs.value }}-dc2
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,75 @@
+#include "mock_inbox.h"
+
+int main(void){
+    config.channels=routes;config.channel_count=2;
+    config.modems[0].call_notify=config.modems[1].call_notify=true;
+    routes[0].enabled=routes[1].enabled=true;
+    strcpy(routes[0].url,"local-a");strcpy(routes[1].url,"local-b");
+    box_record_t r;
+    box_stats_t s;
+    unsigned d;
+    boot(true);
+    assert(box_set_rule(0,5)&&box_set_rule(1,10));
+    boot(false);
+    assert(box_rule(0)==5&&box_rule(1)==10);
+    for(int slot=0;slot<2;slot++)for(int call=0;call<2;call++){
+        assert(box_store(slot,call,"fake","stamp","message"));
+        assert(box_read(0,slot,0,&r)&&r.msg.plan==BOX_BIT(slot));
+    }
+    assert(box_read(0,0,2,&r)&&r.msg.id==1);
+    assert(!box_read(999,-1,0,&r));
+    assert(box_action(1,"read"));boot(false);
+    assert(box_read(1,0,0,&r)&&r.reserved==0);
+    assert(box_action(1,"delete"));boot(false);assert(!box_read(1,-1,0,&r));
+    puts("PASS slot routing, calls, pagination, mark read, delete, reboot");
+    boot(true);
+    assert(box_store(1,false,"sender","stamp","message"));
+    assert(box_claim(&r,&d,0)&&d==0);
+    assert(!box_action(1,"delete"));
+    box_finish(1,0,BOX_OK,1);boot(false);
+    assert(box_claim(&r,&d,1)&&d==1);
+    box_finish(1,1,BOX_AGAIN,2);
+    assert(!box_claim(&r,&d,3));
+    assert(box_claim(&r,&d,17)&&d==1);
+    box_finish(1,1,BOX_STOP,18);boot(false);
+    assert(!box_claim(&r,&d,300)&&box_action(1,"retry"));
+    assert(box_claim(&r,&d,302)&&d==1);
+    strcpy(routes[1].url,"other");
+    assert(!box_allowed(&r.msg,&config,d));
+    box_finish(1,d,BOX_OK,303);boot(false);
+    assert(!box_claim(&r,&d,500));assert(!box_action(1,"retry"));
+    puts("PASS ACK isolation, deferred retry, permanent refusal, changed address, no replay");
+    boot(true);
+    assert(box_store(0,false,"x","","two routes"));
+    assert(box_claim(&r,&d,1)&&d==0);
+    box_finish(1,0,BOX_AGAIN,1);
+    assert(box_claim(&r,&d,2)&&d==1);
+    box_finish(1,1,BOX_OK,2);
+    assert(!box_claim(&r,&d,4));
+    boot(false);assert(box_claim(&r,&d,5)&&d==0);
+    box_finish(1,0,BOX_OK,5);
+    assert(!box_claim(&r,&d,60));
+    puts("PASS independent channel progress and reboot after partial delivery");
+    boot(true);
+    cut=99;
+    assert(!box_store(0,false,"x","","partial"));boot(false);
+    assert(!box_read(0,-1,0,&r));
+    assert(box_store(1,false,"y","","complete"));boot(false);
+    assert(box_read(1,1,0,&r));flash[2048+offsetof(box_record_t,msg)+20]^=1;
+    boot(false);box_stats(&s);assert(!s.count&&s.damaged==1);
+    puts("PASS power cut and corruption");
+    boot(true);
+    for(int i=1;i<=BOX_COUNT;i++)assert(box_store(i%2,false,"x","","backlog"));
+    assert(!box_store(0,false,"y","","full"));
+    box_stats(&s);assert(s.count==BOX_COUNT&&s.pending==BOX_COUNT&&s.lost==1);
+    assert(box_action(1,"delete")&&box_action(2,"delete"));
+    assert(box_store(0,false,"z","","newest"));
+    boot(false);assert(box_read(0,-1,0,&r)&&r.msg.id==BOX_COUNT+1);
+    assert(box_read(3,1,0,&r));
+    boot(true);routes[0].enabled=routes[1].enabled=false;
+    for(int i=0;i<400;i++)assert(box_store(0,false,"x","","local"));
+    boot(false);box_stats(&s);
+    assert(s.count==BOX_COUNT && s.newest==400 && s.pending==0);
+    printf("PASS queue full, pending protection, recycle 400; record %zu B\n",sizeof(r));
+    return 0;
+}
