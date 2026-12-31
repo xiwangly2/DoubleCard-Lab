@@ -13,7 +13,7 @@ const offline=location.protocol==='file:' || !!embedded;
 const $=id=>document.getElementById(id);
 const primary=$('primary'),secondary=$('secondary');
 let port,transport,loader,files,dump,receipt,reader,watchTimer;
-let locked=false,writing=false,written=false,bootWaiting=false;
+let locked=false,writing=false,written=false;
 const supported=window.isSecureContext && !!navigator.serial && !!crypto.subtle;
 const filter=[{usbVendorId:0x303a,usbProductId:0x1001}];
 const terminal={clean(){},write(){},writeLine(){}};
@@ -62,7 +62,6 @@ async function close(reset=false){
   if(transport){try{await transport.disconnect();}catch{}}
   if(port?.readable && !port.readable.locked){try{await port.close();}catch{}}
   port=transport=loader=files=dump=receipt=null;
-  bootWaiting=false;
 }
 async function run(fn){
   if(locked || !supported)return;
@@ -73,7 +72,7 @@ async function run(fn){
     writing=false;
     await close(!interrupted);
     if(written){
-      view(4,'写入已验证','串口已经离线。请重新连接，选择只读取配网信息并点按 EN。','重新读取',readOnly,'返回首页',home);
+      view(4,'写入已验证','串口已经离线。请重新连接，选择只读取配网信息并点按 RESET（EN）。','重新读取',readOnly,'返回首页',home);
     }else{
       home();
       if(e?.name!=='NotFoundError' && e?.name!=='AbortError'){
@@ -150,44 +149,94 @@ async function flash(){
   await bootRead();
 }
 async function readOnly(){
+  written=false;
   port=await navigator.serial.requestPort({filters:filter});
   await bootRead();
 }
 async function bootRead(){
-  view(4,written?'刷写校验通过':'读取配网信息','正在监听 USB。新设备请等待启动或点按 EN；已配置设备可在正常启动后按住 BOOT 5 秒获取换网信息。','','','停止读取',leave);
+  view(4,written?'刷写校验通过':'读取配网信息','正在监听 USB。新设备请等待启动或点按 RESET（EN）。已配置设备正常启动后，按住 BOOT 约 5 秒再松手获取换网码，或持续按到 10 秒开启增强开放热点。','','','停止读取',leave);
   await port.open({baudRate:115200,bufferSize:65536});
-  bootWaiting=true;
   reader=port.readable.getReader();
-  const current=reader;
-  watchTimer=setTimeout(()=>{if(reader===current)current.cancel().catch(()=>{});},120000);
-  void monitor(current);
+  listenFor(reader,120000);
+  void monitor(reader);
+}
+function listenFor(current,ms){
+  clearTimeout(watchTimer);
+  watchTimer=setTimeout(()=>{if(reader===current)current.cancel().catch(()=>{});},ms);
+}
+function showHotspot(found){
+  if(found.mode==='HELP'){
+    view(4,'应急换网 · 3 分钟','手机在 Wi-Fi 列表中选择下方增强开放热点（OWE），保持连接，打开设置地址并用原管理员账号登录。只在可信环境使用。','停止读取并清除',leave);
+    info('热点',found.ssid);info('设置地址','http://192.168.4.1/');
+    $('compat').textContent='不支持 OWE 时，请按住 BOOT 约 5 秒再松开，使用带密码的换网码。';
+    return;
+  }
+  const setup=found.mode==='SETUP';
+  view(4,setup?'连接配网热点':'连接换网热点',
+    '先忘记手机中同名的旧热点，扫第一个码并保持连接。若未弹出设置页，扫第二个码。'+
+    (setup?'请单独记下设置成功页的换网密码。':'用原管理账号和密码登录。'),
+    '停止读取并清除',leave);
+  try{showPairing($('credentials'),found,document);}catch{note('二维码生成失败，请按下方名称和密码手动连接。');}
+  info('热点',found.ssid);info('密码',found.key);info('设置地址','http://192.168.4.1/');
+  $('compat').textContent='请保持 USB 连接，页面将自动更新。请勿分享二维码和密码。';
+}
+function showAddress(ip,title,help,watching=false){
+  view(4,title,help,watching?'停止读取并清除':'完成并清除信息',watching?leave:home,
+    watching?null:'再次读取',watching?null:readOnly);
+  try{showPairing($('credentials'),{mode:'READY',ip},document);}catch{note('请手动打开下方地址。');}
+  info('管理地址','http://'+ip+'/');
+  $('compat').textContent=watching?'正在监听 USB，请保持连接。':'已停止读取，可独立供电。';
 }
 async function monitor(current){
   const decoder=new TextDecoder();
-  let pending='',found;
+  let pending='',mode='',result,provisional;
   try{
-    while(!found && reader===current){
+    reading: while(reader===current){
       const {done,value}=await current.read();
-      if(done)break;
+      if(done || reader!==current)break;
       const lines=(pending+decoder.decode(value,{stream:true})).split('\n');
       pending=lines.pop().slice(-180);
-      for(const line of lines){found=readBootLine(line);if(found)break;}
+      for(const line of lines){
+        const found=readBootLine(line);
+        if(!found)continue;
+        if(['SETUP','RESCUE','HELP'].includes(found.mode)){
+          mode=found.mode;provisional=null;
+          showHotspot(found);
+          listenFor(current,(mode==='HELP'?3:15)*60*1000);
+        }else if(found.mode==='RESTART' && mode && mode!=='SAVED'){
+          mode='';provisional=null;
+          view(4,'设备重新启动','正在等候新的配网信息，旧二维码已清除。','停止读取',leave);
+          listenFor(current,120000);
+        }else if(found.mode==='SAVED' && mode==='SETUP'){
+          mode='SAVED';provisional=found.ip;
+          showAddress(provisional,'设置已保存','约 30 秒后自动重启。请记下手机上的换网密码，等待确认管理地址。',true);
+          listenFor(current,120000);
+        }else if(mode==='RESCUE' || mode==='HELP'){
+          // AP+STA startup and rollback can emit DC_READY for the previous router.
+          if(found.mode==='CLOSED')break reading;
+          if(found.mode==='CHANGED'){result=found;break reading;}
+        }else if(found.mode==='READY'){
+          if(!mode && !written){
+            // Leave time for BOOT even if DHCP completed just before the button press.
+            provisional=found.ip;
+            showAddress(provisional,'设备已联网','如需换网，现在按住 BOOT 约 5 秒。',true);
+          }else{result=found;break reading;}
+        }
+      }
     }
   }catch{}finally{current.releaseLock();}
   if(reader!==current)return;
-  reader=null;await close();
-  if(!found){
-    view(4,written?'写入已验证':'未读到配网信息','串口断开或等待超时。重新连接后可再次读取，不必重新刷写。','重新读取',readOnly,'返回首页',home);
-    return;
+  reader=null;
+  $('credentials').replaceChildren();
+  await close();
+  if(result){
+    showAddress(result.ip,result.mode==='CHANGED'?'换网成功':'设备已联网','手机或电脑连到相同网络，在浏览器打开下方管理地址。');
+  }else if(provisional){
+    showAddress(provisional,mode==='SAVED'?'设置已保存，等待确认联网':'设备已联网',
+      mode==='SAVED'?'下方是保存时的地址。USB 未确认重启后的地址，请在同一网络验证。':'手机或电脑连到相同网络后打开下方地址。');
+  }else{
+    view(4,written?'写入已验证':'已停止读取','热点已关闭、串口断开或等待超时。新设备重新读取时点按 RESET，换网时请长按 BOOT 5 秒。无需重新刷写。','重新读取',readOnly,'返回首页',home);
   }
-  const connected=found.mode==='READY';
-  view(4,connected?'设备已联网':found.mode==='SETUP'?'连接配网热点':'连接换网热点',
-    connected?'手机或电脑连到相同网络，在浏览器打开下方管理地址。':'用手机系统相机扫第一个码，选择保持连接。若未弹出设置页，再扫第二个码。请勿分享二维码和密码。',
-    '完成并清除信息',home,'再次读取',readOnly);
-  try{showPairing($('credentials'),found,document);}catch{note('二维码生成失败，请按下方名称和密码手动连接。');}
-  if(!connected){info('热点',found.ssid);info('密码',found.key);}
-  info(connected?'管理地址':'设置地址','http://'+(connected?found.ip:'192.168.4.1')+'/');
-  $('compat').textContent=connected?'已断开串口，可独立供电。':'如提示密码错误，先忘记旧热点再扫最新的码。';
 }
 window.addEventListener('beforeunload',event=>{
   if(writing||loader){event.preventDefault();event.returnValue='';}

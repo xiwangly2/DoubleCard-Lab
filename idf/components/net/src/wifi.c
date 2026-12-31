@@ -546,6 +546,13 @@ esp_err_t wifi_reconnect(uint32_t timeout_ms)
 
 /* 在已有 STA 上按需打开临时 AP。与正常管理共用 httpd，不另开监听端口。 */
 static dc_recovery_t rescue;
+static volatile bool s_help;
+static volatile uint32_t s_help_session;
+bool wifi_recovery_help(void) { return s_help; }
+uint32_t wifi_help_session(void) { return s_help_session; }
+#if !CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP
+#error "Encrypted recovery requires OWE SoftAP"
+#endif
 static SemaphoreHandle_t rescue_lock;
 static volatile bool rescue_request;
 static esp_netif_t *rescue_if;
@@ -574,7 +581,7 @@ bool wifi_recovery_busy(void) { return s_trial; }
 bool wifi_recovery_active(void) { return s_rescue_up; }
 bool wifi_recovery_open(void)
 {
-    if (!rescue_lock) return false;
+    if (!rescue_lock || s_help) return false;
     rescue_request = true;
     return true;
 }
@@ -584,42 +591,63 @@ bool wifi_recovery_on_ap(int fd)
     return s_rescue_up && dc_ap_socket(fd);
 }
 
-static bool open_recovery(void)
+static bool open_recovery(bool help)
 {
     wifi_config_t ap={0};
     uint8_t mac[6];
-    if (!wifi_recovery_key((char *)ap.ap.password) ||
-        esp_wifi_get_mac(WIFI_IF_STA,mac)!=ESP_OK) return false;
-    snprintf((char *)ap.ap.ssid,sizeof(ap.ap.ssid),"DoubleCard-%02X%02X",mac[4],mac[5]);
-    ap.ap.authmode=WIFI_AUTH_WPA2_PSK;
+    if (esp_wifi_get_mac(WIFI_IF_STA,mac)!=ESP_OK) return false;
+    if (help) {
+        // Only an explicit local long press can select OWE. Never downgrade to OPEN.
+        snprintf((char *)ap.ap.ssid,sizeof(ap.ap.ssid),"DoubleCard-Help-%02X%02X",mac[4],mac[5]);
+        ap.ap.authmode=WIFI_AUTH_OWE;
+        ap.ap.pmf_cfg.required=true;
+        ap.ap.pmf_cfg.capable=true;
+    } else {
+        if (!wifi_recovery_key((char *)ap.ap.password)) return false;
+        snprintf((char *)ap.ap.ssid,sizeof(ap.ap.ssid),"DoubleCard-%02X%02X",mac[4],mac[5]);
+        ap.ap.authmode=WIFI_AUTH_WPA2_PSK;
+    }
     ap.ap.channel=6;
     ap.ap.max_connection=1;
     if (!rescue_if) rescue_if=esp_netif_create_default_wifi_ap();
     if (!rescue_if) return false;
-    if (!s_rescue_up) {
-        /* 单独配置 WPA2 再启动 AP，不能在运行时短暂广播默认开放热点。 */
+    if (!s_rescue_up || s_help!=help || help) {
         s_trial=true;
         esp_timer_stop(s_reconnect_timer);
-        bool ok = esp_wifi_stop()==ESP_OK && esp_wifi_set_mode(WIFI_MODE_APSTA)==ESP_OK &&
-                  esp_wifi_set_config(WIFI_IF_AP,&ap)==ESP_OK && esp_wifi_start()==ESP_OK;
+        if (s_rescue_up) dc_captive_stop();
+        // Restrict HTTP before radio changes. Only lift restrictions once OWE is off.
+        if (help) { ++s_help_session; s_help=true; }
+        s_rescue_up=false;
+        wifi_config_t check={0};
+        bool ok=esp_wifi_stop()==ESP_OK && esp_wifi_set_mode(WIFI_MODE_APSTA)==ESP_OK &&
+                esp_wifi_set_config(WIFI_IF_AP,&ap)==ESP_OK &&
+                esp_wifi_get_config(WIFI_IF_AP,&check)==ESP_OK &&
+                check.ap.authmode==ap.ap.authmode && (!help || check.ap.pmf_cfg.required) &&
+                esp_wifi_start()==ESP_OK;
+        explicit_bzero(&check,sizeof(check));
         s_trial=false;
         if (!ok) {
-            esp_wifi_set_mode(WIFI_MODE_STA);
+            esp_wifi_stop();
+            if (esp_wifi_set_mode(WIFI_MODE_STA)==ESP_OK) s_help=false;
             esp_wifi_start();
             esp_wifi_connect();
             explicit_bzero(&ap,sizeof(ap));
             return false;
         }
-        s_switched=false;
+        s_help=help;
         s_rescue_up=true;
         dc_captive_start(rescue_if);
         if (!s_connected) esp_timer_start_once(s_reconnect_timer,3*1000*1000);
     }
-    /* 仅本地物理 USB，不能写入管理日志或发到推送通道。 */
-    printf("\nDC_RESCUE %s %s http://192.168.4.1/\n",ap.ap.ssid,ap.ap.password);
+    s_switched=false;
+    if (help) {
+        printf("\nDC_HELP %s http://192.168.4.1/\n",ap.ap.ssid);
+    } else {
+        printf("\nDC_RESCUE %s %s http://192.168.4.1/\n",ap.ap.ssid,ap.ap.password);
+    }
     fflush(stdout);
     explicit_bzero(&ap,sizeof(ap));
-    log_line("已开放换网热点，最多 15 分钟");
+    log_line("%s",help?"已开启增强开放换网热点，限时 3 分钟":"已开放换网热点，最多 15 分钟");
     return true;
 }
 
@@ -636,15 +664,16 @@ static void recovery_loop(void *arg)
         dc_transition_t action=dc_tick(&rescue,tick,wifi_connected(),gpio_get_level(GPIO_NUM_9)==0);
         if (rescue_request) {
             rescue_request=false;
-            rescue.opened=tick;
-            rescue.manual=true;
-            action=DC_OPEN;
+            if (action==DC_NOOP && !s_help) action=DC_MANUAL;
         }
-        if (action==DC_OPEN) {
-            if (!open_recovery()) log_line("换网热点未能启动，继续尝试原网络");
+        if (action==DC_OPEN || action==DC_MANUAL || action==DC_HELP) {
+            if (open_recovery(action==DC_HELP))
+                dc_opened(&rescue,now_ms(),action!=DC_OPEN,action==DC_HELP);
+            else log_line("换网热点未能启动，继续尝试原网络");
         } else if (action==DC_CLOSE && esp_wifi_set_mode(WIFI_MODE_STA)==ESP_OK) {
             dc_captive_stop();
             s_rescue_up=false;
+            s_help=false;
             log_line("已关闭换网热点");
         }
         rescue.active=s_rescue_up;
@@ -659,7 +688,7 @@ void wifi_recovery_start(void)
         .pull_up_en=GPIO_PULLUP_ENABLE,.intr_type=GPIO_INTR_DISABLE};
     if (gpio_config(&cfg)!=ESP_OK) return;
     rescue_lock=xSemaphoreCreateMutex();
-    if (!rescue_lock || xTaskCreate(recovery_loop,"wifi_recover",3584,NULL,2,NULL)!=pdPASS) {
+    if (!rescue_lock || xTaskCreate(recovery_loop,"wifi_recover",4096,NULL,2,NULL)!=pdPASS) {
         if (rescue_lock) vSemaphoreDelete(rescue_lock);
         rescue_lock=NULL;
         log_line("换网任务创建失败");
@@ -671,7 +700,12 @@ bool wifi_change_network(const char *ssid, const char *pass, const char *auth, c
 {
     if (!rescue_lock || !s_rescue_up || !*ssid || strlen(ssid)>32 || strlen(pass)>64 ||
         xSemaphoreTake(rescue_lock,0)!=pdTRUE) return false;
-    if (!s_rescue_up) { xSemaphoreGive(rescue_lock); return false; }
+    // Do not begin a new trial at the end of the physical window. No remote renewal.
+    if (!s_rescue_up || (s_help && (s_switched ||
+        now_ms()-rescue.help_start >= (DC_HELP_LIFE-21u)*1000u))) {
+        xSemaphoreGive(rescue_lock);
+        return false;
+    }
     s_trial=true;
     esp_timer_stop(s_reconnect_timer);
     s_switched=false;

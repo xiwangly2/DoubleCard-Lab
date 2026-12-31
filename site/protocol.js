@@ -75,9 +75,14 @@ export async function install(loader,files,version,confirmed,progress){
     reportProgress:(i,w)=>progress(before[i]+w,total,i)});
 }
 export function readBootLine(line){
-  const ap=line.match(/(?:^|\s)DC_(SETUP|RESCUE) (DoubleCard-[0-9A-F]{4}) ([A-Z2-9]{12}|[A-Z2-9]{16}) http:\/\/192\.168\.4\.1\/\s*$/);
-  if(ap)return {mode:ap[1],ssid:ap[2],key:ap[3]};
-  const ready=line.match(/(?:^|\s)DC_READY http:\/\/(\d{1,3}(?:\.\d{1,3}){3})\/\s*$/);
-  if(ready && ready[1].split('.').every(n=>+n<256))return {mode:'READY',ip:ready[1]};
-  return null;
+  const text=line.trim();
+  const help=text.match(/^DC_HELP (DoubleCard-Help-[0-9A-F]{4}) http:\/\/192\.168\.4\.1\/$/);
+  if(help)return {mode:'HELP',ssid:help[1]};
+  const ap=text.match(/^DC_(SETUP|RESCUE) (DoubleCard-[0-9A-F]{4}) ([A-Z2-9]{12}|[A-Z2-9]{16}) http:\/\/192\.168\.4\.1\/$/);
+  if(ap && ap[3].length===(ap[1]==='SETUP'?12:16))return {mode:ap[1],ssid:ap[2],key:ap[3]};
+  if(/^rst:0x[0-9a-f]+(?:\s|\(|,|$)/i.test(text))return {mode:'RESTART'};
+  if(text==='已关闭换网热点')return {mode:'CLOSED'};
+  const ready=text.match(/^(DC_READY|首次设置完成，管理地址|已切换 Wi-Fi，管理地址) http:\/\/(\d{1,3}(?:\.\d{1,3}){3})\/$/);
+  if(!ready || !ready[2].split('.').every(n=>+n<256 && String(+n)===n) || +ready[2].split('.')[0]===0)return null;
+  return {mode:ready[1]==='DC_READY'?'READY':ready[1].startsWith('首次')?'SAVED':'CHANGED',ip:ready[2]};
 }

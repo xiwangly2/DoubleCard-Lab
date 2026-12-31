@@ -32,6 +32,16 @@ Save DoubleCard-offline.html to your computer and open it in desktop Chrome or E
 
 The wizard and recovery page scan nearby networks every 15 seconds until selection. Select an open, WPA2, mixed WPA2/WPA3 or WPA3 personal network, or enter a hidden SSID. Enterprise, WEP and OWE networks are unsupported. Captive portal detection depends on the phone. Both QR codes are generated locally.
 
+### Buttons and recovery without a computer
+
+During normal operation, tapping BOOT has no effect. Hold BOOT for about 5 seconds to start recovery. When booting without a router, wait about 30 seconds before holding the button. RESET (EN) restarts the controller and retains saved configuration and inbox records. Holding BOOT while tapping RESET selects download mode. Release BOOT and tap RESET to resume normal startup. Keep hands off both buttons during a write.
+
+Save the 16-character recovery password from the setup success screen or Device → Change Wi-Fi in a password manager before moving. The USB tool can save a private QR image during recovery. The 12-character setup key expires on restart. With only a phone, join the recovery hotspot using the saved password.
+
+If you lost it, hold BOOT for at least 10 seconds on an already configured board. Join the newly advertised DoubleCard-Help-XXXX Enhanced Open network and sign in at [192.168.4.1](http://192.168.4.1/) with the admin credentials. Submit the new router details within 150 seconds. The recovery window lasts up to 3 minutes, accepts one station and closes within 30 seconds of success. Five failed logins lock the session. Normal HTTP management and API access pause during this window, including on the LAN.
+
+[OWE](https://www.rfc-editor.org/rfc/rfc8110.html#section-7) encrypts the radio link without authenticating the access point. The page uses HTTP. Use this feature only in a trusted environment. Avoid plain open networks and suspicious duplicates. For older phones, hold BOOT for 5–6 seconds and release to use WPA2 recovery. You can also recreate the previous 2.4 GHz network temporarily or use the USB reader. Automatic recovery always uses WPA2.
+
 ### Network changes
 
 The gateway retries the saved Wi-Fi while SMS intake continues. Without a station IP for about 10 minutes it opens a protected recovery AP for up to 15 minutes. Automatic mode closes when the network recovers and retries after another 10 minutes offline. Losing only Internet connectivity does not directly trigger recovery.

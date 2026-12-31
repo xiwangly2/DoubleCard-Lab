@@ -12,11 +12,13 @@
 <h2>先记下换网热点</h2>
 热点 <b id="ssid"></b><br>密码 <b id="key"></b>
 <p>请私下保存。开启后，手机连接此热点，打开 http://192.168.4.1/，用当前管理员账号登录。</p>
-<p>也可在设备开机后按住 BOOT 5 秒。热点最多开放 15 分钟。</p>
+<p>正常开机后按住 BOOT 约 5 秒再松开也可开启。热点最多开放 15 分钟。</p>
+<p>没有换网密码时，在可信环境按住 BOOT 约 10 秒，连接 DoubleCard-Help-XXXX 增强开放热点。只支持 OWE 手机，免输热点密码，仍需管理员登录。限时 3 分钟，期间暂停普通后台。</p>
 <button id="begin">开启换网热点</button>
 </section>
 <form id="change" method="post" hidden>
 <h2>连接新的 2.4 GHz 网络</h2>
+<p id="helpNotice" hidden>应急换网 · 仅开放 3 分钟。请在前 2 分半内提交，时间不足时重新长按 BOOT 10 秒。请在可信环境确认连接的是增强开放热点。</p>
 <div class="wlTop"><strong>附近的 2.4 GHz 网络</strong><button class="wlRefresh" type="button">重新扫描</button></div>
 <div class="wlList" role="group" aria-label="附近网络"></div>
 <small class="wlInfo" role="status">正在扫描…</small>
@@ -27,7 +29,7 @@
 <button type="submit" id="join">试连并保存</button>
 </form>
 <section id="finish" hidden><h2>换网成功</h2><b id="addr"></b>
-<p>记下地址并切回新 Wi-Fi。约 30 秒后设备将关闭换网热点。</p></section>
+<p>记下地址并切回新 Wi-Fi。换网热点将在 30 秒内关闭。</p></section>
 <p role="status" id="state">正在读取状态…</p></main>
 <script src="/networks.js"></script>
 <script>
@@ -49,6 +51,7 @@ request('info').then(s=>{
  $('state').textContent='';
  if(s.on_ap){
    $('home').hidden=true;if(finish(s))return;
+   $('helpNotice').hidden=!s.help;
    $('change').hidden=false;if(typeof bindNetworks==='function')bindNetworks('/network/scan',$('change'));
  }
  else{$('start').hidden=false;$('ssid').textContent=s.ssid;$('key').textContent=s.key}

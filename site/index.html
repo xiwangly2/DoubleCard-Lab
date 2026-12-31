@@ -53,14 +53,21 @@
 <h2>使用帮助</h2>
 <details open><summary>首次安装，需要准备什么？</summary>
 <p>适用 4 MiB 的 C3-AA 双模组板。使用桌面版 Chrome 或 Edge 通过 HTTPS 打开本页，无需安装 Python。关闭可能占用串口的软件。选择设备会让网关暂时停止工作，请先确认不在通话或收发短信。</p>
-<p>按提示保存 4 MiB 备份，再确认写入。请勿断电、刷新页面或让电脑休眠。刷写后页面会读取临时热点密码，用相机扫码连接。没有弹出门户时扫第二个码，或访问 <strong>http://192.168.4.1/</strong>，按向导设置 Wi-Fi 和管理密码，飞书可选。请单独记下换网密码。</p></details>
+<p>按提示保存 4 MiB 备份，再确认写入。请勿断电、刷新页面或让电脑休眠。刷写后请保持 USB 连接。先忘记手机中的同名旧热点，再扫最新的配网码。没有弹出门户时扫第二个码，或访问 <strong>http://192.168.4.1/</strong>，按向导设置 Wi-Fi 和管理密码，飞书可选。请单独记下换网密码。</p></details>
 <details><summary>如何换路由器或恢复 Wi-Fi？</summary>
 <p>已联网时，在设备后台「设备 → 更换 Wi-Fi」查看换网热点密码并开启热点。无法联网时，正常开机后按住 BOOT 5 秒。如果忘记热点密码，先接 USB，选择上方「只读取配网信息」，再长按 BOOT。</p>
 <p>用手机扫码连接 DoubleCard-XXXX，打开 http://192.168.4.1/，用原管理员账号登录，仅修改 Wi-Fi。连不上新网络会保留原配置。Wi-Fi 离线 10 分钟也会自动开换网热点，最长 15 分钟。旧版没有此功能时需先升级。</p></details>
+<details><summary>没有电脑，旧路由器也关了，怎么办？</summary>
+<p>已完成首次设置的新版设备可在可信环境长按 BOOT 约 11 秒。手机连接刚出现的 DoubleCard-Help-XXXX 增强开放热点（OWE），用原管理账号登录 192.168.4.1，选新 Wi-Fi 并输入新路由器密码。应急换网限时 3 分钟，期间暂停普通后台。OWE 加密无线链路，无法验证热点身份。请勿在可疑同名热点上输入密码。</p>
+<p>提前在手机上保存首次设置成功页或设备后台「更换 Wi-Fi」显示的 16 位换网密码，或在 USB 换网时私下保存换网码。首次刷机显示的 12 位临时密码无法用于换网。</p>
+<p>通电约 30 秒后长按 BOOT 5 秒。用手机连接 DoubleCard-XXXX，选择保持连接。打开 http://192.168.4.1/，用原管理员账号登录，选新网络并填写新路由器的密码。</p>
+<p>手机不支持 OWE 时，可以让新路由器或备用手机临时使用旧 Wi-Fi 的名称、密码及兼容的 2.4 GHz 加密方式。设备重新联网后，从同一网络进入后台查看。无法恢复旧网络且没有保存密码时，可用 USB 读取。</p></details>
+<details><summary>BOOT 和 RESET 分别有什么用？</summary>
+<p>正常运行中，短按 BOOT 无操作，按住约 5–6 秒再松开会开启带密码的换网热点。持续按满 10 秒会开启增强开放应急换网。单按 RESET（EN）重启主控，保留已保存的设置和收件箱。按住 BOOT 再点按 RESET，松开 BOOT 后进入下载模式。单按 RESET 即可退出。写入期间请勿按键。</p></details>
 <details><summary>已有网关，升级会清空短信或设置吗？</summary>
 <p>已有 dc_inbox 分区的版本，日常推荐从设备后台上传 <a href="https://github.com/xiwangly2/DoubleCard-Lab/releases/download/@@TAG@@/DoubleCard-ota.bin">OTA 文件</a>。本页按四个地址分段写入，保留同布局的 NVS 和收件箱，重置 OTA 启动选择。其他布局、原厂短信与设置不保证兼容。旧管理密码不足 10 位的设备会重新进入设置向导。</p></details>
 <details><summary>找不到串口或连接失败怎么办？</summary>
-<p>确认使用可传输数据的 USB 线，关闭其他串口工具。若仍无法识别，按住 BOOT，点按 EN 后松开 BOOT，再重新选择设备。只想读取首次配网密码时，先开始读取，再单独点按 EN。请勿在写入中途操作按键。</p></details>
+<p>确认使用可传输数据的 USB 线，关闭其他串口工具。若仍无法识别，按住 BOOT，点按 RESET（EN）后松开 BOOT，再重新选择设备。只想读取首次配网密码时，先开始读取，再单独点按 RESET（EN）。请勿在写入中途操作按键。</p></details>
 </div>
 </main>
 <footer><span>DoubleCard Lab</span><a href="https://github.com/xiwangly2/DoubleCard-Lab/issues">反馈问题</a><a href="licenses.txt">开源许可</a></footer>

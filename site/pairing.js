@@ -22,7 +22,15 @@ export function showPairing(parent,found,document){
     const caption=document.createElement('span');
     icon.alt=label; icon.src=imageFor(payload);
     caption.textContent=label;
-    item.append(icon,caption);pair.append(item);
+    item.append(icon,caption);
+    if(found.mode==='RESCUE' && payload.startsWith('WIFI:')){
+      const save=document.createElement('a');
+      save.href=icon.src;
+      save.download=found.ssid+'-recovery.gif';
+      save.textContent='保存换网码（含密码）';
+      item.append(save);
+    }
+    pair.append(item);
   };
   if(found.mode==='READY'){
     add('扫码打开管理页','http://'+found.ip+'/');

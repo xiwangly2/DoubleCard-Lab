@@ -27,14 +27,30 @@ test('standalone embeds verified release files and blocks network requests',asyn
 });
 
 test('offline mode uses local bytes through save, explicit consent, reset and setup',async()=>{
-  const el=()=>({children:[],textContent:'',append(){},replaceChildren(){},classList:{toggle(){}},removeAttribute(){},setAttribute(){},querySelector(){return this;}});
+  const el=()=>({children:[],textContent:'',append(...nodes){this.children.push(...nodes)},replaceChildren(){this.children=[]},classList:{toggle(){}},removeAttribute(){},setAttribute(){},querySelector(){return this;}});
   const elements={};
   const images=[];
   const node=id=>elements[id]??=el();
   node('localBundle').content={textContent:payload};
   node('steps').children=[el(),el(),el(),el()];
   let written=0,saved=null,reset=0,fetches=0;
-  const fakePort={async close(){},async open(){this.readable={getReader(){return {async read(){return {value:new TextEncoder().encode('DC_SETUP DoubleCard-0000 ABCDEFGH2345 http://192.168.4.1/\r\n')}},releaseLock(){}}}}}};
+  let push,closed=0,released=0;
+  const flush=()=>new Promise(r=>setImmediate(r));
+  const send=async line=>{assert(push);push({value:new TextEncoder().encode(line)});await flush();};
+  const fakePort={
+    async close(){assert(!this.readable.locked);closed++;this.readable=null;},
+    async open(){
+      assert(!this.readable);
+      this.readable={locked:false,getReader(){
+        this.locked=true;
+        return {
+          read:()=>new Promise(resolve=>{push=resolve;}),
+          cancel:async()=>push({done:true}),
+          releaseLock:()=>{this.locked=false;released++;push=null;}
+        };
+      }};
+    }
+  };
   const fakeLoader=class{
     chip={CHIP_NAME:'ESP32-C3'};IS_STUB=true;
     async detectChip(){} async getSecurityInfo(){return {flashCryptCnt:0,parsedFlags:{}};}
@@ -55,8 +71,58 @@ test('offline mode uses local bytes through save, explicit consent, reset and se
   await click('primary');await click('primary');
   assert.equal(saved.byteLength,4194304);assert.equal(written,0);assert.equal(node('primary').disabled,true);
   node('confirm').checked=true;node('confirm').onchange();await click('primary');
-  await new Promise(r=>setImmediate(r));
+  const setup='DC_SETUP DoubleCard-0000 ABCDEFGH2345 http://192.168.4.1/\r\n';
+  const rescue='DC_RESCUE DoubleCard-0000 ABCDEFGH23456789 http://192.168.4.1/\r\n';
+  const ready='DC_READY http://192.0.2.10/\r\n';
+  const fields=()=>JSON.stringify(node('credentials').children);
+  await send(setup);
   assert.equal(written,1);assert.equal(reset,1);assert.equal(fetches,0);
   assert.equal(node('title').textContent,'连接配网热点');
+  assert.doesNotMatch(fields(),/recovery\.gif/);
   assert.equal(images.length,2);assert(images.every(x=>x.src.startsWith('data:image/gif;base64,')));
+  assert.equal(closed,0);
+  assert.match(fields(),/ABCDEFGH2345/);
+  await send('rst:0xc (SW_CPU_RESET),boot:0xd\r\n');
+  assert.equal(fields(),'[]');
+  await send(setup.slice(0,22));await send(setup.slice(22).replace('2345','6789'));
+  assert.doesNotMatch(fields(),/ABCDEFGH2345/);assert.match(fields(),/ABCDEFGH6789/);
+  await send('首次设置完成，管理地址 http://192.0.2.9/\r\n');
+  assert.equal(node('title').textContent,'设置已保存');
+  assert.doesNotMatch(fields(),/ABCDEFGH/);
+  await send('rst:0xc (SW_CPU_RESET)\n'+ready);
+  assert.equal(node('title').textContent,'设备已联网');
+  assert.match(fields(),/192\.0\.2\.10/);
+  assert.equal(closed,1);
+
+  // Old STA can reconnect before or after the recovery hotspot opens.
+  await click('secondary');
+  await send(ready+rescue+ready);
+  assert.equal(node('title').textContent,'连接换网热点');
+  assert.match(fields(),/DoubleCard-0000-recovery\.gif/);
+  assert.equal(node('credentials').children[0].children[0].children[2].href,images.at(-2).src);
+  await send('换网失败，保留原有网络设置\n'+ready);
+  assert.match(fields(),/ABCDEFGH23456789/);
+  assert.doesNotMatch(fields(),/192\.0\.2\.10/);
+  await send('已切换 Wi-Fi，管理地址 http://192.0.2.15/\r\n');
+  assert.equal(node('title').textContent,'换网成功');
+  assert.match(fields(),/192\.0\.2\.15/);
+  assert.doesNotMatch(fields(),/ABCDEFGH/);
+  assert.equal(closed,2);
+
+  await click('secondary');await send(rescue);await click('primary');
+  assert.equal(node('title').textContent,'连接开发板');
+  assert.equal(fields(),'[]');
+  await click('secondary');await send(rescue+'已关闭换网热点\n');
+  assert.equal(fields(),'[]');
+  assert.equal(node('title').textContent,'已停止读取');
+  await click('primary');await send(setup);push({done:true});await flush();
+  assert.equal(fields(),'[]');
+  await click('primary');await send(rescue+'DC_HELP DoubleCard-Help-0000 http://192.168.4.1/\n'+ready);
+  assert.equal(node('title').textContent,'应急换网 · 3 分钟');
+  assert.match(fields(),/DoubleCard-Help-0000/);
+  assert.doesNotMatch(fields(),/ABCDEFGH|recovery\.gif|192\.0\.2\.10/);
+  await send('已切换 Wi-Fi，管理地址 http://192.0.2.10/\r\n');
+  assert.equal(node('title').textContent,'换网成功');
+  assert.equal(closed,6);assert.equal(released,closed);
+  assert.equal(reset,1);assert.equal(written,1);assert.equal(fetches,0);
 });

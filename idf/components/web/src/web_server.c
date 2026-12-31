@@ -20,6 +20,7 @@
 #include "net/wifi.h"
 #include "net/recovery.h"
 #include "net/captive.h"
+#include "net/portal_check.h"
 #include "notify/notify.h"
 #include "ota/ota.h"
 #include "web/web_ui.h"
@@ -61,9 +62,20 @@ bool web_auth_ok(httpd_req_t *req)
 
 bool web_require_auth(httpd_req_t *req)
 {
-    if (web_auth_ok(req)) {
-        return true;
+    // The HTTP server runs handlers serially. Count only submitted credentials.
+    static uint32_t session;
+    static unsigned rejected;
+    bool help=wifi_recovery_help();
+    if (help) {
+        uint32_t next=wifi_help_session();
+        if (session!=next) { session=next; rejected=0; }
+        if (rejected>=5) {
+            httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Too many attempts. Wait for recovery to close.");
+            return false;
+        }
     }
+    if (web_auth_ok(req)) return true;
+    if (help && httpd_req_get_hdr_value_len(req,"Authorization")) ++rejected;
     httpd_resp_set_status(req, "401 Unauthorized");
     httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"SMS Forwarding\"");
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
@@ -1317,13 +1329,30 @@ esp_err_t handler_config(httpd_req_t *req)
 }
 
 /* ---- 启动 ---- */
+typedef esp_err_t (*web_route_t)(httpd_req_t *);
+enum { DC_ROUTES = 48 };
+static web_route_t handlers[DC_ROUTES];
+static size_t route_count;
+
+static esp_err_t dispatch(httpd_req_t *req)
+{
+    bool ap=wifi_recovery_on_ap(httpd_req_to_sockfd(req));
+    if (!dc_route_allowed(ap,wifi_recovery_help(),req->method==HTTP_GET,req->method==HTTP_POST,req->uri))
+        return httpd_resp_send_err(req,HTTPD_403_FORBIDDEN,"Wi-Fi recovery only");
+    web_route_t handler=*(web_route_t *)req->user_ctx;
+    return handler(req);
+}
+
 static esp_err_t register_uri(httpd_handle_t server, const char *uri, httpd_method_t method,
                               esp_err_t (*handler)(httpd_req_t *))
 {
+    if (route_count>=DC_ROUTES) return ESP_ERR_NO_MEM;
+    handlers[route_count]=handler;
     httpd_uri_t item = {
         .uri = uri,
         .method = method,
-        .handler = handler,
+        .handler = dispatch,
+        .user_ctx = &handlers[route_count++],
     };
     esp_err_t err = httpd_register_uri_handler(server, &item);
     if (err != ESP_OK) {
@@ -1349,7 +1378,8 @@ esp_err_t web_server_start(void)
     cfg.lru_purge_enable = true;
     cfg.recv_wait_timeout = 10;
     cfg.send_wait_timeout = 10;
-    cfg.max_uri_handlers = 48;
+    cfg.max_uri_handlers = DC_ROUTES;
+    route_count = 0;
 
     esp_err_t err = httpd_start(&s_server, &cfg);
     if (err != ESP_OK) {

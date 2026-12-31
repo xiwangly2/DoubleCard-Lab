@@ -17,7 +17,7 @@ config = (OUT / 'sdkconfig').read_text(encoding='utf8').splitlines()
 for key in ['IDF_TARGET="esp32c3"', 'SMSF_BOARD_DUAL_ML307A=y', 'ESP_BROWNOUT_DET=y',
             'ESPTOOLPY_FLASHSIZE_4MB=y', 'ESP_CONSOLE_USB_SERIAL_JTAG=y',
             'BOOTLOADER_APP_ROLLBACK_ENABLE=y', 'WIFI_SSID=""', 'WIFI_PASSWORD=""',
-            'MBEDTLS_CERTIFICATE_BUNDLE=y']:
+            'ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=y', 'MBEDTLS_CERTIFICATE_BUNDLE=y']:
     check('CONFIG_' + key in config, 'Invalid/missing option: ' + key.split('=')[0])
 
 layout = (OUT / 'partition_table/partition-table.bin').read_bytes()

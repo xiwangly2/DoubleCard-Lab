@@ -59,5 +59,7 @@ test('serial status is allowlisted, never show arbitrary logs',()=>{
   assert.equal(readBootLine('DC_SETUP DoubleCard-FFFF ABCDEFGH2345 http://192.168.4.1/\r').mode,'SETUP');
   assert.equal(readBootLine('DC_RESCUE DoubleCard-1CDF ABCDEFGH23456789 http://192.168.4.1/').mode,'RESCUE');
   assert.equal(readBootLine('DC_READY http://192.0.2.37/').ip,'192.0.2.37');
-  for(const line of ['raw private text','DC_READY http://example.com/','DC_READY http://1000.800.0.1/','http://192.0.2.99']) assert(!readBootLine(line));
+  for(const line of ['raw private text','SMS DC_READY http://192.0.2.1/', 'DC_READY http://0.0.0.0/', 'DC_READY http://192.0.2.023/',
+    'SMS 已切换 Wi-Fi，管理地址 http://192.0.2.15/', 'DC_RESCUE DoubleCard-FFFF ABCDEFGH2345 http://192.168.4.1/',
+    'DC_READY http://example.com/','DC_READY http://1000.800.0.1/','http://192.0.2.99']) assert(!readBootLine(line));
 });

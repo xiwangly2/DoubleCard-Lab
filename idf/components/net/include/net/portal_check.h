@@ -13,6 +13,18 @@ static inline bool dc_ap_match(const uint8_t *bytes, size_t len, const uint8_t a
     return len==16 && !memcmp(bytes,mapped,sizeof(mapped)) && !memcmp(bytes+12,ap,4);
 }
 
+/* Never expose the general dashboard, inbox or write APIs on the recovery AP.
+ * During OWE, suspend LAN HTTP too: packets targeting the STA address must not
+ * provide another path to the dashboard through the AP+STA interface. */
+static inline bool dc_route_allowed(bool ap, bool help, bool get, bool post, const char *uri)
+{
+    if (!ap) return !help;
+    if (post) return !strcmp(uri,"/network/replace");
+    return get && (!strcmp(uri,"/") || !strcmp(uri,"/network") ||
+                   !strcmp(uri,"/network/info") || !strcmp(uri,"/network/scan") ||
+                   !strcmp(uri,"/networks.js") || !strcmp(uri,"/favicon.ico"));
+}
+
 /* Only a single, uncompressed IN question. No forwarding, no persistent state. */
 static inline size_t dc_portal_answer(uint8_t *packet, size_t len, size_t cap, const uint8_t ap[4])
 {

@@ -17,13 +17,13 @@ static esp_err_t result(httpd_req_t *r, const char *issue, bool on_ap)
 {
     char payload[320], key[17] = {0};
     uint8_t mac[6] = {0};
-    if (!issue && !on_ap && !wifi_recovery_key(key)) issue="换网密码不可用，请检查存储";
+    if (!issue && !on_ap && !wifi_recovery_help() && !wifi_recovery_key(key)) issue="换网密码不可用，请检查存储";
     esp_wifi_get_mac(WIFI_IF_STA,mac);
     snprintf(payload,sizeof(payload),"{\"success\":%s,\"error\":\"%s\",\"on_ap\":%s,"
-             "\"active\":%s,\"changed\":%s,\"ssid\":\"DoubleCard-%02X%02X\",\"key\":\"%s\",\"ip\":\"%s\"}",
+             "\"help\":%s,\"active\":%s,\"changed\":%s,\"ssid\":\"DoubleCard-%02X%02X\",\"key\":\"%s\",\"ip\":\"%s\"}",
              issue?"false":"true",issue?issue:"",on_ap?"true":"false",
-             wifi_recovery_active()?"true":"false",wifi_switched()?"true":"false",mac[4],mac[5],key,
-             wifi_connected()?wifi_ip():"");
+             wifi_recovery_help()?"true":"false",wifi_recovery_active()?"true":"false",wifi_switched()?"true":"false",mac[4],mac[5],key,
+             wifi_connected() && (!on_ap || wifi_switched())?wifi_ip():"");
     httpd_resp_set_hdr(r,"Cache-Control","no-store");
     httpd_resp_set_type(r,"application/json; charset=utf-8");
     return httpd_resp_sendstr(r,payload);
@@ -32,6 +32,7 @@ static esp_err_t result(httpd_req_t *r, const char *issue, bool on_ap)
 esp_err_t handler_network(httpd_req_t *req)
 {
     bool ap=wifi_recovery_on_ap(httpd_req_to_sockfd(req));
+    if (!ap && wifi_recovery_help()) return httpd_resp_send_err(req,HTTPD_403_FORBIDDEN,"Recovery AP only");
     if (ap && !dc_portal_canonical(req)) return dc_portal_redirect(req);
     if (!web_require_auth(req)) return ESP_OK;
     if (req->method==HTTP_GET) {
@@ -49,6 +50,7 @@ esp_err_t handler_network(httpd_req_t *req)
         strcmp(marker,"1")) return httpd_resp_send_err(req,HTTPD_403_FORBIDDEN,"Missing request marker");
     if (ota_busy()) return result(req,"正在升级，请稍后再试",ap);
     if (!strcmp(req->uri,"/network/start")) {
+        if (ap) return httpd_resp_send_err(req,HTTPD_403_FORBIDDEN,"LAN only");
         return result(req,wifi_recovery_open()?NULL:"暂时无法开启热点",ap);
     }
     if (!ap) return httpd_resp_send_err(req,HTTPD_403_FORBIDDEN,"Join the recovery hotspot first");
