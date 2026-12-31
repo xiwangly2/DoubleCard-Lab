@@ -32,7 +32,7 @@ button:disabled{opacity:.52;cursor:wait}small{color:#536d71;font-size:13px;displ
 </section>
 <section><h2>3 · 通知方式</h2>
 <label><input type="checkbox" id="useBot">发送至飞书机器人</label>
-<small>可跳过，稍后在后台添加飞书、邮件或其他通道。</small>
+<small>新设备可跳过，稍后添加通知。升级时跳过会保留已有通道，填写则替换通道一。</small>
 <div id="feishu" hidden>
 <label>机器人 Webhook<input type="url" id="hook" name="hook" maxlength="159" autocapitalize="off" placeholder="粘贴飞书机器人地址"></label>
 <label>签名密钥（可选）<input name="sign" type="password" maxlength="79"></label>
@@ -50,7 +50,7 @@ button:disabled{opacity:.52;cursor:wait}small{color:#536d71;font-size:13px;displ
 <h2>已取得管理地址</h2>
 <output id="dest"></output>
 <p>请记下上方地址。设备约 30 秒后重启，手机连接刚才选择的 Wi-Fi 后，打开管理地址，用 admin 和新密码登录。</p>
-<p id="mdns"></p><small>如地址变化，也可在路由器查看。首次登录请核对双卡状态，并在推送通道测试通知。</small>
+<p id="mdns"></p><p id="recovery"></p><small>如地址变化，也可在路由器查看。首次登录请核对双卡状态，并在推送通道测试通知。</small>
 </section>
 </main>
 <script>
@@ -67,6 +67,7 @@ $('useBot').onchange=updateBot;
 updateBot();
 function finish(r){
   if(!r || !r.saved || !/^\d{1,3}(\.\d{1,3}){3}$/.test(r.ip))return false;
+  if(r.recovery)$('recovery').textContent='请私下保存换网热点密码 '+r.recovery+'。搬家时，正常开机后按住 BOOT 5 秒即可换网。';
   done=true;form.reset();form.hidden=true;$('finish').hidden=false;
   $('dest').textContent='http://'+r.ip+'/';
   $('mdns').textContent=r.host?'备用地址 http://'+r.host+'.local/':'';

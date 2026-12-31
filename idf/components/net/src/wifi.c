@@ -1,4 +1,8 @@
 #include "net/wifi.h"
+#include "net/recovery.h"
+#include "driver/gpio.h"
+#include "esp_random.h"
+#include "lwip/sockets.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +21,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "nvs.h"
 #include "freertos/event_groups.h"
 
@@ -36,13 +41,15 @@ static char s_ip[16] = "0.0.0.0";
 static char s_ssid[33];
 static char s_pass[65];
 static bool s_loaded;
+static volatile bool s_trial, s_rescue_up;
+typedef struct { char ssid[33], pass[65]; } saved_pair_t;
 static int s_fails;
 static bool s_fails_loaded;
 
 static void reconnect_timer_cb(void *arg)
 {
     (void)arg;
-    esp_wifi_connect();
+    if (!s_trial && !s_connected) esp_wifi_connect();
 }
 
 static void event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -58,6 +65,11 @@ static void event_handler(void *arg, esp_event_base_t base, int32_t id, void *da
         case WIFI_EVENT_STA_CONNECTED:
             log_line("WiFi 已连上 AP，等待获取 IP...");
             break;
+        case WIFI_EVENT_STA_STOP:
+            s_connected=false;
+            strlcpy(s_ip,"0.0.0.0",sizeof(s_ip));
+            if (s_events) xEventGroupClearBits(s_events, WIFI_CONNECTED_BIT);
+            break;
         case WIFI_EVENT_STA_DISCONNECTED:
             s_connected = false;
             s_ip[0] = '\0';
@@ -65,6 +77,7 @@ static void event_handler(void *arg, esp_event_base_t base, int32_t id, void *da
             if (s_events) {
                 xEventGroupClearBits(s_events, WIFI_CONNECTED_BIT);
             }
+            if (s_trial) break;
             log_line("WiFi 断开，3 秒后重连");
             if (s_reconnect_timer) {
                 esp_timer_stop(s_reconnect_timer);
@@ -74,11 +87,17 @@ static void event_handler(void *arg, esp_event_base_t base, int32_t id, void *da
         default:
             break;
         }
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+        s_connected=false;
+        strlcpy(s_ip,"0.0.0.0",sizeof(s_ip));
+        if (s_events) xEventGroupClearBits(s_events, WIFI_CONNECTED_BIT);
+        if (!s_trial) esp_wifi_disconnect();
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *evt = (ip_event_got_ip_t *)data;
         snprintf(s_ip, sizeof(s_ip), IPSTR, IP2STR(&evt->ip_info.ip));
         s_connected = true;
         log_line("WiFi 已连接，IP: %s", s_ip);
+        if (!s_trial) { printf("\nDC_READY http://%s/\n",s_ip); fflush(stdout); }
         if (s_events) {
             xEventGroupSetBits(s_events, WIFI_CONNECTED_BIT);
         }
@@ -122,7 +141,17 @@ static void load_credentials(void)
     bool from_nvs = false;
     nvs_handle_t h;
     if (nvs_open(WIFI_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
-        size_t len = sizeof(s_ssid);
+        saved_pair_t pair={0};
+        size_t len=sizeof(pair);
+        if (nvs_get_blob(h,"profile1",&pair,&len)==ESP_OK && len==sizeof(pair) &&
+            pair.ssid[0] && pair.ssid[32]==0 && pair.pass[64]==0) {
+            strlcpy(s_ssid,pair.ssid,sizeof(s_ssid));
+            strlcpy(s_pass,pair.pass,sizeof(s_pass));
+            explicit_bzero(&pair,sizeof(pair));
+            nvs_close(h);
+            return;
+        }
+        len = sizeof(s_ssid);
         if (nvs_get_str(h, WIFI_KEY_SSID, s_ssid, &len) == ESP_OK && s_ssid[0] != '\0') {
             from_nvs = true;
             len = sizeof(s_pass);
@@ -180,16 +209,13 @@ esp_err_t wifi_save_credentials(const char *ssid, const char *pass)
     if (err != ESP_OK) {
         return err;
     }
-    err = nvs_set_str(h, WIFI_KEY_SSID, ssid);
-    if (err == ESP_OK) {
-        err = nvs_set_str(h, WIFI_KEY_PASS, pass ? pass : "");
-    }
-    if (err == ESP_OK) {
-        err = nvs_set_i32(h, WIFI_KEY_FAILS, 0);
-    }
-    if (err == ESP_OK) {
-        err = nvs_commit(h);
-    }
+    saved_pair_t pair={0};
+    strlcpy(pair.ssid,ssid,sizeof(pair.ssid));
+    strlcpy(pair.pass,pass ? pass : "",sizeof(pair.pass));
+    /* SSID 和密码一次提交，仍能读取旧版分开的两个键。 */
+    err=nvs_set_blob(h,"profile1",&pair,sizeof(pair));
+    explicit_bzero(&pair,sizeof(pair));
+    if (err==ESP_OK) err=nvs_commit(h);
     nvs_close(h);
     if (err == ESP_OK) {
         snprintf(s_ssid, sizeof(s_ssid), "%s", ssid);
@@ -406,6 +432,10 @@ esp_err_t wifi_start(uint32_t timeout_ms)
                                                             event_handler, NULL, NULL),
                         "wifi", "register ip event");
 
+    ESP_RETURN_ON_ERROR(esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_LOST_IP,
+                                                            event_handler, NULL, NULL),
+                        "wifi", "register lost ip event");
+
     const esp_timer_create_args_t timer_args = {
         .callback = reconnect_timer_cb,
         .name = "wifi_reconnect",
@@ -443,7 +473,7 @@ esp_err_t wifi_start(uint32_t timeout_ms)
 
 bool wifi_connected(void)
 {
-    return s_connected;
+    return s_connected && !s_trial;
 }
 
 const char *wifi_ip(void)
@@ -486,6 +516,7 @@ void wifi_get_info(wifi_info_t *out)
 
 void wifi_kick(void)
 {
+    if (s_trial || s_rescue_up) return;
     esp_wifi_disconnect();
     vTaskDelay(pdMS_TO_TICKS(200));
     esp_wifi_connect();
@@ -493,6 +524,7 @@ void wifi_kick(void)
 
 esp_err_t wifi_reconnect(uint32_t timeout_ms)
 {
+    if (s_trial || s_rescue_up) return ESP_ERR_INVALID_STATE;
     if (!s_events) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -507,4 +539,180 @@ esp_err_t wifi_reconnect(uint32_t timeout_ms)
     EventBits_t bits = xEventGroupWaitBits(s_events, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE,
                                            pdMS_TO_TICKS(timeout_ms));
     return (bits & WIFI_CONNECTED_BIT) ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+/* 在已有 STA 上按需打开临时 AP。与正常管理共用 httpd，不另开监听端口。 */
+static dc_recovery_t rescue;
+static SemaphoreHandle_t rescue_lock;
+static volatile bool rescue_request;
+static esp_netif_t *rescue_if;
+
+bool wifi_recovery_key(char out[17])
+{
+    nvs_handle_t h;
+    if (nvs_open(WIFI_NVS_NS, NVS_READWRITE, &h) != ESP_OK) return false;
+    size_t len=17;
+    esp_err_t rc=nvs_get_str(h, "rescue", out, &len);
+    if (rc==ESP_ERR_NVS_NOT_FOUND) {
+        const char alphabet[]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        uint8_t bytes[16];
+        esp_fill_random(bytes, sizeof(bytes));
+        for (int i=0; i<16; ++i) out[i]=alphabet[bytes[i]&31];
+        out[16]=0;
+        rc=nvs_set_str(h, "rescue", out);
+        if (rc==ESP_OK) rc=nvs_commit(h);
+    }
+    nvs_close(h);
+    return rc==ESP_OK && strlen(out)==16;
+}
+
+bool wifi_recovery_busy(void) { return s_trial; }
+bool wifi_recovery_active(void) { return s_rescue_up; }
+bool wifi_recovery_open(void)
+{
+    if (!rescue_lock) return false;
+    rescue_request = true;
+    return true;
+}
+
+bool wifi_recovery_on_ap(int fd)
+{
+    struct sockaddr_in addr={0};
+    socklen_t n=sizeof(addr);
+    esp_netif_ip_info_t ap;
+    return s_rescue_up && rescue_if && esp_netif_get_ip_info(rescue_if,&ap)==ESP_OK &&
+           getsockname(fd,(struct sockaddr *)&addr,&n)==0 && addr.sin_family==AF_INET &&
+           addr.sin_addr.s_addr==ap.ip.addr;
+}
+
+static bool open_recovery(void)
+{
+    wifi_config_t ap={0};
+    uint8_t mac[6];
+    if (!wifi_recovery_key((char *)ap.ap.password) ||
+        esp_wifi_get_mac(WIFI_IF_STA,mac)!=ESP_OK) return false;
+    snprintf((char *)ap.ap.ssid,sizeof(ap.ap.ssid),"DoubleCard-%02X%02X",mac[4],mac[5]);
+    ap.ap.authmode=WIFI_AUTH_WPA2_PSK;
+    ap.ap.channel=6;
+    ap.ap.max_connection=1;
+    if (!rescue_if) rescue_if=esp_netif_create_default_wifi_ap();
+    if (!rescue_if) return false;
+    if (!s_rescue_up) {
+        /* 单独配置 WPA2 再启动 AP，不能在运行时短暂广播默认开放热点。 */
+        s_trial=true;
+        esp_timer_stop(s_reconnect_timer);
+        bool ok = esp_wifi_stop()==ESP_OK && esp_wifi_set_mode(WIFI_MODE_APSTA)==ESP_OK &&
+                  esp_wifi_set_config(WIFI_IF_AP,&ap)==ESP_OK && esp_wifi_start()==ESP_OK;
+        s_trial=false;
+        if (!ok) {
+            esp_wifi_set_mode(WIFI_MODE_STA);
+            esp_wifi_start();
+            esp_wifi_connect();
+            explicit_bzero(&ap,sizeof(ap));
+            return false;
+        }
+        s_rescue_up=true;
+        if (!s_connected) esp_timer_start_once(s_reconnect_timer,3*1000*1000);
+    }
+    /* 仅本地物理 USB，不能写入管理日志或发到推送通道。 */
+    printf("\nDC_RESCUE %s %s http://192.168.4.1/\n",ap.ap.ssid,ap.ap.password);
+    fflush(stdout);
+    explicit_bzero(&ap,sizeof(ap));
+    log_line("已开放换网热点，最多 15 分钟");
+    return true;
+}
+
+static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time()/1000); }
+
+static void recovery_loop(void *arg)
+{
+    (void)arg;
+    rescue.since=now_ms();
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(250));
+        if (xSemaphoreTake(rescue_lock,0)!=pdTRUE) continue;
+        uint32_t tick=now_ms();
+        dc_transition_t action=dc_tick(&rescue,tick,wifi_connected(),gpio_get_level(GPIO_NUM_9)==0);
+        if (rescue_request) {
+            rescue_request=false;
+            rescue.opened=tick;
+            rescue.manual=true;
+            action=DC_OPEN;
+        }
+        if (action==DC_OPEN) {
+            if (!open_recovery()) log_line("换网热点未能启动，继续尝试原网络");
+        } else if (action==DC_CLOSE && esp_wifi_set_mode(WIFI_MODE_STA)==ESP_OK) {
+            s_rescue_up=false;
+            log_line("已关闭换网热点");
+        }
+        rescue.active=s_rescue_up;
+        xSemaphoreGive(rescue_lock);
+    }
+}
+
+void wifi_recovery_start(void)
+{
+    if (!s_events || rescue_lock) return;
+    const gpio_config_t cfg={.pin_bit_mask=1ULL<<GPIO_NUM_9,.mode=GPIO_MODE_INPUT,
+        .pull_up_en=GPIO_PULLUP_ENABLE,.intr_type=GPIO_INTR_DISABLE};
+    if (gpio_config(&cfg)!=ESP_OK) return;
+    rescue_lock=xSemaphoreCreateMutex();
+    if (!rescue_lock || xTaskCreate(recovery_loop,"wifi_recover",3584,NULL,2,NULL)!=pdPASS) {
+        if (rescue_lock) vSemaphoreDelete(rescue_lock);
+        rescue_lock=NULL;
+        log_line("换网任务创建失败");
+    }
+}
+
+/* 只从换网热点调用。请求期间不写其他设置，不让定时重连与本次试连竞争。 */
+bool wifi_change_network(const char *ssid, const char *pass, char ip[16])
+{
+    if (!rescue_lock || !s_rescue_up || !*ssid || strlen(ssid)>32 || strlen(pass)>64 ||
+        xSemaphoreTake(rescue_lock,0)!=pdTRUE) return false;
+    if (!s_rescue_up) { xSemaphoreGive(rescue_lock); return false; }
+    s_trial=true;
+    esp_timer_stop(s_reconnect_timer);
+    rescue.manual=true;
+    rescue.opened=now_ms();
+    wifi_config_t old={0}, next={0};
+    bool have_old=esp_wifi_get_config(WIFI_IF_STA,&old)==ESP_OK;
+    bool ok=false;
+    if (have_old) {
+        memcpy(next.sta.ssid,ssid,strlen(ssid));
+        memcpy(next.sta.password,pass,strlen(pass));
+        next.sta.threshold.authmode=*pass?WIFI_AUTH_WPA2_PSK:WIFI_AUTH_OPEN;
+        esp_wifi_disconnect();
+        vTaskDelay(pdMS_TO_TICKS(300));
+        xEventGroupClearBits(s_events,WIFI_CONNECTED_BIT);
+        esp_netif_dhcpc_start(s_netif);
+        if (esp_wifi_set_config(WIFI_IF_STA,&next)==ESP_OK && esp_wifi_connect()==ESP_OK) {
+            EventBits_t b=xEventGroupWaitBits(s_events,WIFI_CONNECTED_BIT,pdFALSE,pdTRUE,pdMS_TO_TICKS(18000));
+            wifi_ap_record_t current={0};
+            ok=(b & WIFI_CONNECTED_BIT) && esp_wifi_sta_get_ap_info(&current)==ESP_OK &&
+               !strcmp((const char *)current.ssid,ssid) && strcmp(wifi_ip(),"0.0.0.0") &&
+               wifi_save_credentials(ssid,pass)==ESP_OK;
+        }
+        if (ok) {
+            strlcpy(ip,wifi_ip(),16);
+            app_config_t *cfg=config_lock();
+            if (cfg->net_static) {cfg->net_static=false;config_save_locked();}
+            config_unlock();
+            rescue.manual=false;
+            rescue.opened=now_ms();
+            log_line("已切换 Wi-Fi，管理地址 http://%s/", ip);
+        } else {
+            esp_wifi_disconnect();
+            vTaskDelay(pdMS_TO_TICKS(300));
+            esp_wifi_set_config(WIFI_IF_STA,&old);
+            wifi_apply_net_config();
+            esp_wifi_connect();
+            log_line("换网失败，保留原有网络设置");
+        }
+    }
+    explicit_bzero(&old,sizeof(old));
+    explicit_bzero(&next,sizeof(next));
+    s_trial=false;
+    if (!wifi_connected()) esp_timer_start_once(s_reconnect_timer,3*1000*1000);
+    xSemaphoreGive(rescue_lock);
+    return ok;
 }

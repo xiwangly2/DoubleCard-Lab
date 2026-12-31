@@ -17,21 +17,35 @@
 
 ## 快速开始
 
-1. 登录 GitHub，打开 [Actions](https://github.com/xiwangly2/DoubleCard-Lab/actions/workflows/firmware.yml)，选择 main 最近通过的构建，在 Artifacts 下载 DoubleCard-Lab-C3-AA 压缩包并解压。手动构建可用 Run workflow。
-2. 仅首次安装时，断电插卡，用数据线连接这块板。关闭串口监视器。下列命令在解压目录运行，端口请替换为本机实际端口。安装助手需要 Python 3.10 或更高版本。
+### 推荐 · [打开在线刷机](https://blog.xiwangly.com/DoubleCard-Lab/)
 
-   ```sh
-   python -m pip install "esptool>=5,<6"
-   python -m serial.tools.list_ports
-   python install.py --check
-   python install.py --port COM6 --install
-   ```
+1. 桌面版 Chrome 或 Edge 打开上面的 HTTPS 网站，使用 USB 数据线连接 C3-AA，关闭串口监视器。无需安装 Python 或登录 GitHub。
+2. 选择板载 USB JTAG/Serial 设备。浏览器会核对固件、芯片和容量。**进入下载模式会暂时停止收信。** 请再核对板型，软件无法仅凭 USB 区分相同芯片的不同开发板。
+3. 读取并保存 4 MiB 备份，确认后再刷写。备份包含私人配置和短信，仅在本机处理。安装器按四个独立地址写入并逐段校验，重置 OTA 启动选择，不整片擦除。原厂或其它布局的历史数据不保证兼容。
+4. 写入后等待页面显示 DoubleCard-XXXX 热点和临时 WPA2 密码。错过时选「只读取配网信息」，点按一次 EN。只读模式只识别设置、换网和联网状态，不显示短信或完整日志。
+5. 手机连接热点，保持连接，打开 [192.168.4.1](http://192.168.4.1/)。设置 Wi-Fi 和 admin 密码，按需填写飞书机器人地址、签名密钥和分卡规则。短信可能包含验证码，请核对接收群。新设备跳过飞书时仅本地存储。
+6. 记录管理地址和**独立的换网热点密码**。约 30 秒后设备重启，将手机切回相同 Wi-Fi，访问显示的地址登录。确认两卡都已注册，可先用「推送通道」测试，再分别测试来信。设备运行不依赖电脑。
 
-3. 确认目标板后输入 FLASH。助手会先读出 4 MiB Flash 到用户目录下的 DoubleCard-Backups 并计算摘要。确认备份存在且保持原设备连接，再输入 YES 写入。备份可能含明文密码和私人短信，请离线保管。**切换分区会覆盖旧系统数据。原厂用户需保存原厂镜像，不可直接使用网页 OTA。**
-4. 看安装助手输出的 DoubleCard-XXXX 热点名和一次性 WPA2 密码。若错过提示，运行 `python install.py --port COM6` 后按一次 EN。这条命令仅监听，重新启动会改变临时密码。
-5. 用手机连接热点，选择保持连接，打开 [192.168.4.1](http://192.168.4.1/)。在一页内选择 Wi-Fi，自设 admin 管理密码，可选粘贴飞书机器人地址、填写加签密钥并勾选两卡短信和来电。未选择飞书时只保存到本地。群成员可能看到验证码或来电号码，请先确认收件范围。
-6. 点击「连接并保存」。取得地址后记下页面上的管理地址。约 30 秒后开发板重启，手机切回同一 Wi-Fi，访问该地址，用 admin 和刚设置的密码登录。也可尝试页面给出的 mDNS 地址，或在路由器里找当前 IP。之后不需要连接电脑。
-7. 确认两路都已注册，再在「推送通道」测试通知。可分别给两张卡发普通测试短信，检查「收件箱」和飞书。卡片样式只用于实际短信和来电，通道测试和系统通知仍是文本。
+网页使用本仓库 main 最近一次成功部署的固件。OTA 更新请先核对已有分区，见下方说明。
+
+### 路由器断网、改密码或搬家
+
+- 短时掉线自动重试原 Wi-Fi。两张 SIM 继续独立工作，已保存的待发记录在恢复后补发。公网失败但仍有局域网地址时不会仅因此打开换网热点。
+- 连续约 10 分钟没有 Wi-Fi 地址会开启受 WPA2 保护的 DoubleCard-XXXX 换网热点。热点最多开放 15 分钟。原网络恢复后自动模式会关闭；持续掉线时，关闭后再等约 10 分钟重新开放。
+- 主动换网可在「设备 → 更换 Wi-Fi」查看密码并开启热点，或在正常开机后按住 BOOT 5 秒。**请勿一边上电一边按 BOOT**，这样会进入下载模式。忘记热点密码时可在在线刷机页选「只读取配网信息」，接 USB 后长按 BOOT。
+- 手机连接换网热点，在 [192.168.4.1](http://192.168.4.1/) 输入原管理员账号密码，再填写新的 2.4 GHz 网络。取得新地址才会保存，失败继续尝试原网络。成功后改为 DHCP，保留管理账号、短信、飞书通道和分卡规则。手动开启时热点保留至换网成功后约 30 秒或超时。
+- 上述入口需要本版固件。旧版用户在搬家前可先把新路由器设为与旧网络相同的名称、密码和兼容安全模式，再通过设备后台升级。
+
+### 备用 · 离线包和 Python
+
+从 [Releases](https://github.com/xiwangly2/DoubleCard-Lab/releases/latest) 下载文件名含 C3-AA 的 ZIP 并解压。仅命令行助手依赖 Python 3.10+。在解压目录把 PORT 替换为实际端口并运行以下命令。输入 FLASH 先备份到用户目录 DoubleCard-Backups，核对备份并保持原设备连接后，再输入 YES 写入。
+
+```sh
+python -m pip install "esptool>=5,<6"
+python -m serial.tools.list_ports
+python install.py --check
+python install.py --port PORT --install
+```
 
 ## 运行与升级
 
@@ -52,10 +66,10 @@ python tools/package.py
 python dist/install.py --check
 ```
 
-主机测试使用 Python、Node.js 和 C11 编译器。Windows 从 Visual Studio 开发命令行运行 `python tools/test.py`。向 main 推送、提交 PR、推送 v 开头的标签或手动触发工作流时会运行测试、构建、校验和打包。产物为 Actions Artifact，保留 30 天。不会按日发布或自动刷写设备。
+主机测试使用 Python、Node.js 和 C11 编译器。Windows 从 Visual Studio 开发命令行运行 `python tools/test.py`。向 main 推送、提交 PR、推送 v 开头的标签或手动触发工作流时会运行测试、构建、校验和打包。Actions 产物保留 30 天。main 完成构建后自动发布 Release 和 Pages，版本标签也发布 Release。PR 仅测试和构建。不会自动刷写设备。
 
 ## 验证与来源
 
-早期开发版已在 C3-AA 上验证双卡收信、来电、短信持久化、按卡独立重试及飞书文本推送。开源版新增的安全热点、首次配置向导、串口助手和板端卡片仍需空白板实测。卡片已通过主机生成和飞书合成消息验证。请勿将主机测试理解为运营商全场景验证。
+早期开发版已在 C3-AA 上验证双卡收信、来电、短信持久化、按卡独立重试及飞书文本推送。开源版新增的浏览器刷写、安全热点、换网、首次设置及板端卡片仍需目标板实测。卡片已通过主机生成和飞书合成消息验证。请勿将主机测试理解为运营商全场景验证。
 
 派生自 [lism/sms_forwarding](https://github.com/lism/sms_forwarding/tree/06cd5c959db29f6e9faa2b9092e1a0bc230c4fee) 的 ESP-IDF 版本，延续 [chenxuuu/sms_forwarding](https://github.com/chenxuuu/sms_forwarding) 的 MIT 许可和署名。见 [LICENSE](LICENSE) 和 [第三方说明](THIRD_PARTY.md)。

@@ -17,20 +17,31 @@ Supports incoming multipart SMS, call alerts, per-channel routing, persistent re
 
 ## First install
 
-1. Sign in to GitHub and download the C3-AA artifact from the most recent successful main run under [Actions](https://github.com/xiwangly2/DoubleCard-Lab/actions/workflows/firmware.yml). Extract it and open a terminal there. Maintainers can also select Run workflow.
-2. Insert SIMs with power off. Connect the board via a USB data cable and close serial monitors. Use Python 3.10+ and replace COM6 with the actual serial port.
+### [Install in your browser](https://blog.xiwangly.com/DoubleCard-Lab/)
 
-   ```sh
-   python -m pip install "esptool>=5,<6"
-   python -m serial.tools.list_ports
-   python install.py --check
-   python install.py --port COM6 --install
-   ```
-3. Type FLASH to back up 4 MiB under DoubleCard-Backups in your home directory. Verify the backup and keep the same device connected. Type YES to write the firmware. Keep the backup private and offline. **Changing partitions overwrites previous system data. Keep the stock image. First installation requires USB.**
-4. Read the DoubleCard-XXXX network name and temporary WPA2 password on USB. If you missed them, run `python install.py --port COM6` and press EN once. This mode only listens. The temporary password changes on restart.
-5. Join the hotspot, stay connected even without Internet, and open [192.168.4.1](http://192.168.4.1/). Select Wi-Fi, choose a password for admin and optionally enter a Feishu webhook and signing secret. Select SMS or call events per SIM. Without a bot, records stay local. Verify who can see sensitive messages in the group.
-6. Submit the form and note the address displayed after the board acquires an IP. It restarts in about 30 seconds. Join the configured network and sign in as admin at that address. If needed, try the displayed mDNS address or check the router. No computer is required afterward.
-7. Check registration on both SIMs and use the notification test in the channel settings. Verify real receipt separately with a non-sensitive test SMS for each SIM. Channel tests and system notices use text even with cards enabled.
+1. Open the HTTPS site in desktop Chrome or Edge. Use a USB data cable and close serial monitors. Neither Python nor a GitHub account is needed.
+2. Select the onboard USB JTAG/Serial port. Download mode pauses the gateway. Confirm the C3-AA board visually. USB identifies the chip, not the board wiring.
+3. Read and save the private 4 MiB backup locally. Confirm to write the four verified segments. OTA selection is reset, with no full-chip erase. Different layouts may lose data.
+4. Wait for the DoubleCard-XXXX hotspot name and temporary WPA2 password. If needed, choose the read-only option and tap EN. The page recognizes setup, recovery and network status lines only.
+5. Connect your phone to the hotspot and open [192.168.4.1](http://192.168.4.1/). Choose Wi-Fi and an admin password. Feishu is optional. Check the group membership and select events per SIM before enabling notifications.
+6. Save the displayed LAN address and the separate recovery password. After about 30 seconds, reconnect to the same router, sign in and check both SIMs. Normal operation requires no PC.
+
+### Network changes
+
+The gateway retries the saved Wi-Fi while SMS intake continues. Without a station IP for about 10 minutes it opens a protected recovery AP for up to 15 minutes. Automatic mode closes when the network recovers and retries after another 10 minutes offline. Losing only Internet connectivity does not directly trigger recovery.
+
+Use Device → Change Wi-Fi or hold BOOT for 5 seconds after normal startup. Holding BOOT during power-up enters bootloader mode. The USB read-only tool can show the recovery password when BOOT is held after startup. Join the hotspot, sign in at [192.168.4.1](http://192.168.4.1/) with existing admin credentials, and enter the new Wi-Fi details. A successful DHCP lease commits the new network. On failure, the previous credentials are retained. The inbox and forwarding rules are preserved. Older builds lack this feature.
+
+### Optional CLI
+
+Extract the C3-AA ZIP from [Releases](https://github.com/xiwangly2/DoubleCard-Lab/releases/latest). With Python 3.10+ replace PORT in the following commands. Type FLASH to back up the device to DoubleCard-Backups under your home directory, verify the backup and keep the same board connected before confirming YES to write.
+
+```sh
+python -m pip install "esptool>=5,<6"
+python -m serial.tools.list_ports
+python install.py --check
+python install.py --port PORT --install
+```
 
 ## Operation
 
@@ -51,10 +62,10 @@ python tools/package.py
 python dist/install.py --check
 ```
 
-Run `python tools/test.py` with Python, Node.js and a C11 compiler. On Windows, use a Visual Studio developer shell. Pushes to main, pull requests, v-prefixed tags and manual dispatch run tests, build the firmware and upload a verified 30-day artifact. No daily releases or automatic device updates.
+Run `python tools/test.py` with Python, Node.js and a C11 compiler. On Windows, use a Visual Studio developer shell. Pushes to main, pull requests, v-prefixed tags and manual dispatch run tests, build the firmware and upload a verified 30-day artifact. Successful main builds publish Releases and Pages. Version tags also publish Releases. Pull requests only build and test. No automatic device updates.
 
 ## Verification and attribution
 
-Earlier development builds passed dual-SIM reception, incoming call alerts, persistence, independent retries and Feishu text delivery on the C3-AA. The new setup hotspot, wizard, installer and on-device card mode still need a fresh board test. A synthetic card generated on a PC was accepted by Feishu. Host tests do not establish carrier compatibility.
+Earlier development builds passed dual-SIM reception, incoming call alerts, persistence, independent retries and Feishu text delivery on the C3-AA. The setup hotspot, wizard, Wi-Fi recovery, browser installer and card mode still require physical device testing. A synthetic card generated on a PC was accepted by Feishu. Host tests do not establish carrier compatibility.
 
 Derived from [lism/sms_forwarding](https://github.com/lism/sms_forwarding/tree/06cd5c959db29f6e9faa2b9092e1a0bc230c4fee) and [chenxuuu/sms_forwarding](https://github.com/chenxuuu/sms_forwarding). See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md).

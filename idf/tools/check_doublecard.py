@@ -46,4 +46,6 @@ check(b'api.github.com/repos/' not in page and b'cfg.web_pass' not in page,
       'Unexpected release feed or password round trip')
 check(b'DoubleCard Lab' in page and b'm.received' in page and b'm.calls' in page,
       'Missing dual status UI')
+for page_path in ['net/setup.html','web/web/network.html']:
+    check((ROOT/'components'/page_path).read_bytes() in image, 'Embedded portal is stale')
 print(version, len(image), 'bytes', hashlib.sha256(image).hexdigest())

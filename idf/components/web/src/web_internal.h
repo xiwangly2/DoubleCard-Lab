@@ -101,6 +101,7 @@ esp_err_t handler_query(httpd_req_t *req);
 esp_err_t handler_flight(httpd_req_t *req);
 esp_err_t handler_at(httpd_req_t *req);
 esp_err_t handler_modem(httpd_req_t *req);
+esp_err_t handler_network(httpd_req_t *req);
 esp_err_t handler_wifi(httpd_req_t *req);
 esp_err_t handler_system(httpd_req_t *req);
 esp_err_t handler_ota(httpd_req_t *req);

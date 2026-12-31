@@ -191,13 +191,22 @@ void notify_sms(int slot, const char *sender, const char *message, const char *t
     }
 }
 
+static void notification_time(char *dst, size_t cap)
+{
+    time_t now=time(NULL);
+    if (now < 1600000000) {
+        snprintf(dst,cap,"未校时 · 启动%us",(unsigned)seconds_now());
+        return;
+    }
+    struct tm local;
+    localtime_r(&now,&local);
+    strftime(dst,cap,"%y/%m/%d %H:%M:%S",&local);
+}
+
 void notify_call(int slot, const char *caller)
 {
     char stamp[32], body[128];
-    time_t now = time(NULL);
-    struct tm tm_local;
-    localtime_r(&now, &tm_local);
-    strftime(stamp, sizeof(stamp), "%y/%m/%d %H:%M:%S", &tm_local);
+    notification_time(stamp, sizeof(stamp));
     snprintf(body, sizeof(body), "来电：%.40s（仅通知，不接听）", caller);
     if (!box_store(slot, true, caller, stamp, body)) {
         log_line("卡%d 来电记录写入失败", slot + 1);
@@ -251,10 +260,7 @@ void notify_system_ex(int slot, const char *title, const char *body, push_time_f
     snprintf(job->body, sizeof(job->body), "%s%s", tag, body);
     snprintf(job->message, sizeof(job->message), "%s%s", tag, body);
 
-    time_t now = time(NULL);
-    struct tm tm_local;
-    localtime_r(&now, &tm_local);
-    strftime(job->timestamp, sizeof(job->timestamp), "%y/%m/%d %H:%M:%S", &tm_local);
+    notification_time(job->timestamp, sizeof(job->timestamp));
 
     enqueue(job);
     free(job);

@@ -18,6 +18,7 @@
 #include "modem/modem.h"
 #include "net/mdns.h"
 #include "net/wifi.h"
+#include "net/recovery.h"
 #include "notify/notify.h"
 #include "ota/ota.h"
 #include "web/web_ui.h"
@@ -316,6 +317,7 @@ esp_err_t web_spawn_async3(httpd_req_t *req, web_async_fn fn, const char *arg1, 
 /* ---- 页面与配置 ---- */
 esp_err_t handler_root(httpd_req_t *req)
 {
+    if (wifi_recovery_on_ap(httpd_req_to_sockfd(req))) return handler_network(req);
     if (!web_require_auth(req)) {
         return ESP_OK;
     }
@@ -1345,6 +1347,10 @@ esp_err_t web_server_start(void)
     }
 
     register_uri(s_server, "/", HTTP_GET, handler_root);
+    register_uri(s_server, "/network", HTTP_GET, handler_network);
+    register_uri(s_server, "/network/info", HTTP_GET, handler_network);
+    register_uri(s_server, "/network/start", HTTP_POST, handler_network);
+    register_uri(s_server, "/network/replace", HTTP_POST, handler_network);
     register_uri(s_server, "/tools", HTTP_GET, handler_root);
     register_uri(s_server, "/sms", HTTP_GET, handler_root);
     register_uri(s_server, "/favicon.ico", HTTP_GET, handler_favicon);

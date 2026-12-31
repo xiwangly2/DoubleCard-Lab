@@ -23,6 +23,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "net/wifi.h"
+#include "net/recovery.h"
 
 #define PORTAL_AP_MAX 20
 #define PORTAL_BODY_MAX 2048
@@ -113,8 +114,10 @@ static esp_err_t response(httpd_req_t *req, const char *error)
         httpd_resp_set_status(req, "400 Bad Request");
         snprintf(json, sizeof(json), "{\"saved\":false,\"error\":\"%s\"}", error);
     } else {
-        snprintf(json, sizeof(json), "{\"saved\":%s,\"ip\":\"%s\",\"host\":\"%s\"}",
-                 *address ? "true" : "false", address, hostname);
+        char recovery[17]={0};
+        if (*address) wifi_recovery_key(recovery);
+        snprintf(json, sizeof(json), "{\"saved\":%s,\"ip\":\"%s\",\"host\":\"%s\",\"recovery\":\"%s\"}",
+                 *address ? "true" : "false", address, hostname, recovery);
     }
     httpd_resp_set_type(req, "application/json; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -193,12 +196,7 @@ static esp_err_t persist(const setup_form_t *f)
         STEP(nvs_set_str(h,"push0k1",f->sign));
         STEP(nvs_set_str(h,"push0k2",f->style));
         STEP(nvs_set_u8(h,"push0en",1));
-    } else {
-        STEP(nvs_set_u8(h,"push0en",0));
-        STEP(nvs_set_str(h,"push0url",""));
-        STEP(nvs_set_str(h,"push0k1",""));
-        STEP(nvs_set_str(h,"push0k2",""));
-    }
+    } /* 升级旧固件时，不填写机器人则保留现有通道。 */
     STEP(nvs_set_str(h,"webUser",DEFAULT_WEB_USER));
     STEP(nvs_set_str(h,"webPass",f->admin));
     STEP(nvs_commit(h));

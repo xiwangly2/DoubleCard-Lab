@@ -18,6 +18,7 @@
 #include "net/mdns.h"
 #include "net/time_sync.h"
 #include "net/wifi.h"
+#include "net/recovery.h"
 #include "net/wifi_portal.h"
 #include "notify/notify.h"
 #include "ota/ota.h"
@@ -170,6 +171,10 @@ void app_main(void)
         return;
     }
     esp_err_t err = wifi_start(12000);
+    if (err == ESP_OK || err == ESP_ERR_TIMEOUT) {
+        web_server_start();
+        wifi_recovery_start();
+    }
     if (err == ESP_ERR_TIMEOUT) {
         log_line("Wi-Fi 离线，双卡继续收信，恢复后补发");
         while (!wifi_connected()) vTaskDelay(pdMS_TO_TICKS(1000));
@@ -178,7 +183,6 @@ void app_main(void)
         return;
     }
 
-    web_server_start();
     time_sync_start();
     net_mdns_start();
 

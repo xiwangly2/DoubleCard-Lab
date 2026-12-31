@@ -13,25 +13,40 @@ permissions:
 
 concurrency:
   group: doublecard-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   firmware:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      tag: ${{ steps.version.outputs.tag }}
+      artifact: ${{ steps.version.outputs.artifact }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
+      - name: Use Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
       - name: Run host simulations and Web tests
         run: python3 tools/test.py
-
       - name: Select firmware version
         id: version
-        run: echo "value=$(date -u +%Y%m%d.%H%M)" >> "$GITHUB_OUTPUT"
-
+        run: |
+          ver="$(date -u +%Y%m%d.%H%M)"
+          tag="v${ver}-dc2-r${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+            [[ "$tag" =~ ^v[A-Za-z0-9._-]+$ ]] || exit 1
+          fi
+          echo "value=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "artifact=DoubleCard-Lab-C3-AA-${ver}-dc2" >> "$GITHUB_OUTPUT"
       - name: Compile ESP32-C3 dual ML307A with ESP-IDF v6.1.1
         env:
           PROJECT_VER: ${{ steps.version.outputs.value }}
@@ -41,17 +56,77 @@ jobs:
             -e IDF_TARGET=esp32c3 -e PROJECT_VER "$IDF_IMAGE" \
             idf.py -B build-lab -DIDF_TARGET=esp32c3 -DSDKCONFIG=build-lab/sdkconfig \
             '-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.dual' build
-
-      - name: Validate firmware, package and check the install bundle
+      - name: Verify the firmware and install bundle
         run: |
           python3 tools/package.py
           python3 dist/install.py --check
           (cd dist && sha256sum -c SHA256SUMS)
-
+      - name: Test and bundle the browser installer
+        working-directory: site
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          npm ci --ignore-scripts --no-fund --no-audit
+          npm test
+          npm run build
       - name: Upload C3-AA firmware
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: DoubleCard-Lab-C3-AA-${{ steps.version.outputs.value }}-dc2
+          name: ${{ steps.version.outputs.artifact }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
+      - name: Stage Pages site
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site/public
+
+  release:
+    needs: firmware
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Get verified firmware
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.firmware.outputs.artifact }}
+          path: dist
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.firmware.outputs.tag }}
+          FILE: ${{ needs.firmware.outputs.artifact }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS && zip -q "../$FILE.zip" ./*)
+          sha256sum "$FILE.zip" > "$FILE.zip.sha256"
+          cat > notes.md <<'EOF'
+          **C3-AA · ESP32-C3 · 4 MiB · 2 × ML307A**
+
+          - [在线安装与换网说明](https://blog.xiwangly.com/DoubleCard-Lab/) · 桌面版 Chrome / Edge，无需 Python。页面跟随 main 最新成功部署。
+          - 首次安装也可下载带 C3-AA 的 ZIP，含分段镜像、安装助手和使用说明。请先备份。
+          - 已有 dc_inbox 分区的设备，日常升级只在设备后台上传 DoubleCard-ota.bin。原厂和缺少收件箱分区的版本不能直接 OTA。
+          - 源码压缩包不含固件。CI 通过表示构建和主机测试成功，实机请先小范围验证。
+          EOF
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$FILE" --notes-file notes.md \
+            "$FILE.zip" "$FILE.zip.sha256" dist/DoubleCard-ota.bin dist/SHA256SUMS dist/manifest.json
+
+  pages:
+    needs: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+      actions: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy same-origin Web Serial installer
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

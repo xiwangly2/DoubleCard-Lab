@@ -32,7 +32,7 @@ const char *wifi_ssid(void);
 /** 写入新账号到 NVS（配网页面 / 网页修改 WiFi 用），下次启动生效。 */
 esp_err_t wifi_save_credentials(const char *ssid, const char *pass);
 
-/** 连续启动连接失败次数：达到阈值就转入配网模式，避免永远连不上。 */
+/** 连接失败的启动次数。换网热点由运行期离线计时器独立处理。 */
 int wifi_boot_fails(void);
 
 /** 初始化并连接 WiFi（阻塞等待，超时返回 ESP_ERR_TIMEOUT）。 */

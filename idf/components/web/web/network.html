@@ -1,0 +1,57 @@
+<!doctype html><html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>更换 Wi-Fi · DoubleCard Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:26px 16px;background:#eef6f5;color:#193a40;font:15px/1.65 system-ui,sans-serif}main{margin:0 auto;max-width:480px}a{color:#076d66}h1{font-size:25px}section,form{background:white;border:1px solid #d8e7e4;border-radius:18px;padding:20px;margin:14px 0}h2{font-size:19px;margin:0 0 10px}b{font:700 18px monospace;user-select:all;color:#146e66}label{display:block;margin:14px 0}input,button{font:inherit;font-size:16px;width:100%;padding:11px;border:1px solid #b6d5d1;border-radius:10px;margin-top:4px}button{background:#076d66;color:white;cursor:pointer}button:disabled{opacity:.55}p{margin:10px 0}#state{color:#7e4513}
+</style>
+<main><a href="/" id="home">← DoubleCard Lab</a>
+<h1>更换 Wi-Fi</h1>
+<p>只更换网络并改用自动获取 IP，保留双卡、收件箱、推送规则和管理密码。</p>
+<section id="start" hidden>
+<h2>先记下换网热点</h2>
+热点 <b id="ssid"></b><br>密码 <b id="key"></b>
+<p>请私下保存。开启后，手机连接此热点，打开 http://192.168.4.1/，用当前管理员账号登录。</p>
+<p>也可在设备开机后按住 BOOT 5 秒。热点最多开放 15 分钟。</p>
+<button id="begin">开启换网热点</button>
+</section>
+<form id="change" method="post" hidden>
+<h2>连接新的 2.4 GHz 网络</h2>
+<label>Wi-Fi 名称<input name="ssid" maxlength="32" required autocapitalize="off" autocomplete="off"></label>
+<label>Wi-Fi 密码<input type="password" name="pass" maxlength="64" autocomplete="new-password" placeholder="开放网络留空"></label>
+<button id="join">试连并保存</button>
+</form>
+<section id="finish" hidden><h2>换网成功</h2><b id="addr"></b>
+<p>记下地址并切回新 Wi-Fi。约 30 秒后设备将关闭换网热点。</p></section>
+<p role="status" id="state">正在读取状态…</p></main>
+<script>
+const $=id=>document.getElementById(id);
+async function request(path,body){
+ const opts={cache:'no-store'};
+ if(body) Object.assign(opts,{method:'POST',body,headers:{'X-DoubleCard-Request':'1'}});
+ const r=await fetch('/network/'+path,opts);
+ if(!r.ok)throw Error('连接中断，请重新连接设备热点后再试。');
+ return r.json();
+}
+request('info').then(s=>{
+ if(!s.success)throw Error(s.error);
+ $('state').textContent='';
+ if(s.on_ap){$('change').hidden=false;$('home').hidden=true}
+ else{$('start').hidden=false;$('ssid').textContent=s.ssid;$('key').textContent=s.key}
+}).catch(e=>$('state').textContent=e.message);
+$('begin').onclick=async()=>{
+ $('begin').disabled=true;
+ $('state').textContent='当前 Wi-Fi 会短暂断开。请在手机的 Wi-Fi 列表中连接上方热点。';
+ try{const r=await request('start',new URLSearchParams({open:1}));if(!r.success)throw Error(r.error)}
+ catch(e){$('begin').disabled=false;$('state').textContent='请确认设备热点是否已出现，也可在正常开机后长按 BOOT。'}
+};
+$('change').onsubmit=async e=>{
+ e.preventDefault();$('join').disabled=true;
+ $('state').textContent='等待分配地址，约需 20 秒。请保持连接设备热点。';
+ try{
+  const r=await request('replace',new URLSearchParams(new FormData(e.target)));
+  if(!r.success || !r.ip)throw Error(r.error||'未取得地址，请保持热点连接并重试。');
+  $('addr').textContent='http://'+r.ip+'/';e.target.reset();e.target.hidden=true;$('finish').hidden=false;
+  $('state').textContent='';
+ }catch(e){$('state').textContent=e.message;$('join').disabled=false;}
+};
+</script></html>
