@@ -7,6 +7,8 @@ if (location.protocol==='http:' && !window.isSecureContext) {
   location.replace(secure);
 }
 const bundle=__FIRMWARE__;
+const embedded=document.getElementById('localBundle');
+const offline=location.protocol==='file:' || !!embedded;
 const $=id=>document.getElementById(id);
 const primary=$('primary'),secondary=$('secondary');
 let port,transport,loader,files,dump,receipt,reader,watchTimer;
@@ -48,7 +50,7 @@ function home(){
   $('compat').textContent='请使用电脑上的 Chrome 或 Edge 浏览器。';
   if(!supported){
     primary.disabled=secondary.disabled=true;
-    note(!isSecureContext?'请使用 HTTPS 打开本页。':'当前浏览器没有 Web Serial，请用桌面版 Chrome 或 Edge 打开。');
+    note(offline?'请将 HTML 文件保存到本机，用桌面版 Chrome 或 Edge 打开。不要使用内置预览器。':!isSecureContext?'请使用 HTTPS 打开本页。':'当前浏览器没有 Web Serial，请用桌面版 Chrome 或 Edge 打开。');
   }
 }
 async function close(reset=false){
@@ -82,8 +84,17 @@ async function run(fn){
 async function leave(){await close(true);home();}
 async function connect(){
   port=await navigator.serial.requestPort({filters:filter});
-  view(1,'正在核对固件','正在从本站下载四段固件并校验 SHA-256，请勿断开设备。');
+  view(1,'正在核对固件',offline?'正在校验本地四段固件，请勿断开设备。':'正在从本站下载四段固件并校验 SHA-256，请勿断开设备。');
+  const packed=embedded?JSON.parse(embedded.content.textContent):null;
   files=await getFirmware(bundle,async path=>{
+    if(offline){
+      if(!packed)throw new UserError('离线包不完整，请从 Releases 重新下载 DoubleCard-offline.html。');
+      const encoded=packed[path.split('/').pop()];
+      if(typeof encoded!=='string')throw new UserError('内置固件不完整，请重新下载。');
+      const str=atob(encoded), bytes=new Uint8Array(str.length);
+      for(let i=0;i<str.length;i++)bytes[i]=str.charCodeAt(i);
+      return bytes;
+    }
     const res=await fetch(path,{cache:'no-cache',credentials:'omit',redirect:'error'});
     if(!res.ok)throw new UserError('固件下载失败。请刷新页面，检查最新版本。');
     return new Uint8Array(await res.arrayBuffer());

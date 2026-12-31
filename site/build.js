@@ -40,3 +40,31 @@ const notices=['../LICENSE','node_modules/@espressif/esptool-js/LICENSE','node_m
 const items=await Promise.all(notices.map(async f=>f+'\n\n'+await readFile(f,'utf8')));
 await writeFile(root+'licenses.txt',items.join('\n\n-----------------------\n\n'));
 console.log('Pages',bundle.version,stamp,code.length,'bytes, verified',bundle.files.length,'segments');
+// The standalone edition contains no external resources, analytics or uploads.
+const hash64=data=>createHash('sha256').update(data).digest('base64');
+const dataUrl=async(mime,f)=>'data:'+mime+';base64,'+(await readFile(f)).toString('base64');
+const script=Buffer.from(code).toString('utf8').replace(/\r\n?/g,'\n');
+const style=css.toString('utf8').replace(/\r\n?/g,'\n');
+if (/<\/script/i.test(script) || /<\/style/i.test(style)) throw Error('Unsafe inline delimiter');
+const policy="default-src 'none'; connect-src 'none'; script-src 'sha256-"+hash64(script)+
+  "'; style-src 'sha256-"+hash64(style)+"'; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'";
+const embedded=Object.fromEntries(parts.map(p=>[p.name,Buffer.from(p.data).toString('base64')]));
+const mark=await dataUrl('image/svg+xml','mark.svg');
+const board=await dataUrl('image/svg+xml','board.svg');
+const notice=await dataUrl('text/plain',root+'licenses.txt');
+const standalone=page
+  .replace(/(<meta http-equiv="Content-Security-Policy" content=")[^"]+/,(_,start)=>start+policy)
+  .replace(/<link rel="stylesheet" [^>]*>/,()=>'<style>'+style+'</style>')
+  .replace(/<script type="module" src="[^"]+"><\/script>/,'')
+  .replaceAll('mark.svg',mark).replaceAll('board.svg',board)
+  .replace('href="licenses.txt"','download="licenses.txt" href="'+notice+'"')
+  .replace('href="./"','href="#"')
+  .replaceAll('双卡网关在线刷机','双卡网关离线刷机')
+  .replace('一根 USB 数据线，用浏览器完成备份、刷写和首次配网。','本页已内置固件。无需联网或安装 Python，使用 USB 数据线连接即可。')
+  .replace(/<a class="download"[^>]*>.*?<\/a>/,'<div class="download">内置固件<span>'+bundle.version+'</span></div>')
+  .replace('通过 HTTPS 打开本页','打开这个 HTML 文件')
+  .replace(/<a href="https:\/\/github.com\/[^"]+\/DoubleCard-ota.bin">OTA 文件<\/a>/,'发布包中的 DoubleCard-ota.bin')
+  .replace('</body>',()=>'<template id="localBundle">'+JSON.stringify(embedded)+'</template>\n<script type="module">'+script+'</script>\n</body>');
+await mkdir('standalone',{recursive:true});
+await writeFile('standalone/DoubleCard-offline.html',standalone);
+console.log('Offline HTML',Buffer.byteLength(standalone),'bytes');

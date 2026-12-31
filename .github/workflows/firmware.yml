@@ -69,6 +69,9 @@ jobs:
           npm ci --ignore-scripts --no-fund --no-audit
           npm test
           npm run build
+          node --test tests-offline/*.test.js
+          cp standalone/DoubleCard-offline.html ../dist/
+          (cd ../dist && sha256sum DoubleCard-offline.html >> SHA256SUMS && sha256sum -c SHA256SUMS)
       - name: Upload C3-AA firmware
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -107,13 +110,14 @@ jobs:
           cat > notes.md <<'EOF'
           **C3-AA · ESP32-C3 · 4 MiB · 2 × ML307A**
 
-          - [在线安装与换网说明](https://blog.xiwangly.com/DoubleCard-Lab/) · 桌面版 Chrome / Edge，无需 Python。页面跟随 main 最新成功部署。
+          - **推荐下载 DoubleCard-offline.html**，用桌面版 Chrome / Edge 打开。所有脚本和固件已内置，不需要 Python、本地服务器或网络。
+          - [在线安装与换网说明](https://ghio.xiwangly.com/DoubleCard-Lab/) · 桌面版 Chrome / Edge，无需 Python。页面跟随 main 最新成功部署。
           - 首次安装也可下载带 C3-AA 的 ZIP，含分段镜像、安装助手和使用说明。请先备份。
           - 已有 dc_inbox 分区的设备，日常升级只在设备后台上传 DoubleCard-ota.bin。原厂和缺少收件箱分区的版本不能直接 OTA。
           - 源码压缩包不含固件。CI 通过表示构建和主机测试成功，实机请先小范围验证。
           EOF
           gh release create "$TAG" --target "$GITHUB_SHA" --title "$FILE" --notes-file notes.md \
-            "$FILE.zip" "$FILE.zip.sha256" dist/DoubleCard-ota.bin dist/SHA256SUMS dist/manifest.json
+            "$FILE.zip" "$FILE.zip.sha256" dist/DoubleCard-ota.bin dist/DoubleCard-offline.html dist/SHA256SUMS dist/manifest.json
 
   pages:
     needs: release

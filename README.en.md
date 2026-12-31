@@ -17,9 +17,13 @@ Supports incoming multipart SMS, call alerts, per-channel routing, persistent re
 
 ## First install
 
-### [Install in your browser](https://blog.xiwangly.com/DoubleCard-Lab/)
+### [Download the standalone installer](https://github.com/xiwangly2/DoubleCard-Lab/releases/latest/download/DoubleCard-offline.html)
 
-1. Open the HTTPS site in desktop Chrome or Edge. Use a USB data cable and close serial monitors. Neither Python nor a GitHub account is needed.
+Save DoubleCard-offline.html to your computer and open it in desktop Chrome or Edge. All scripts and firmware are embedded. No network, local server or Python is required for flashing. Do not use an in-app preview. Verify the download against SHA256SUMS.
+
+### [Install in your browser](https://ghio.xiwangly.com/DoubleCard-Lab/)
+
+1. Open the offline file or HTTPS site in desktop Chrome or Edge. Use a USB data cable and close serial monitors. Neither Python nor a GitHub account is needed.
 2. Select the onboard USB JTAG/Serial port. Download mode pauses the gateway. Confirm the C3-AA board visually. USB identifies the chip, not the board wiring.
 3. Read and save the private 4 MiB backup locally. Confirm to write the four verified segments. OTA selection is reset, with no full-chip erase. Different layouts may lose data.
 4. Wait for the DoubleCard-XXXX hotspot name and temporary WPA2 password. If needed, choose the read-only option and tap EN. The page recognizes setup, recovery and network status lines only.

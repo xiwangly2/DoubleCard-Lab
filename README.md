@@ -17,9 +17,13 @@
 
 ## 快速开始
 
-### 推荐 · [打开在线刷机](https://blog.xiwangly.com/DoubleCard-Lab/)
+### 推荐 · [下载单文件离线刷机页](https://github.com/xiwangly2/DoubleCard-Lab/releases/latest/download/DoubleCard-offline.html)
 
-1. 桌面版 Chrome 或 Edge 打开上面的 HTTPS 网站，使用 USB 数据线连接 C3-AA，关闭串口监视器。无需安装 Python 或登录 GitHub。
+将 DoubleCard-offline.html 保存到本地，直接用桌面 Chrome 或 Edge 打开。固件和串口程序都在一个文件里，刷写无需联网，无需 Python。不要用聊天软件内置预览。旧版可到对应 Release 下载，下载后请核对 SHA256SUMS。以下在线与离线操作相同。
+
+### 也可[打开在线刷机](https://ghio.xiwangly.com/DoubleCard-Lab/)
+
+1. 桌面版 Chrome 或 Edge 打开离线 HTML 或上面的 HTTPS 网站，使用 USB 数据线连接 C3-AA，关闭串口监视器。无需安装 Python 或登录 GitHub。
 2. 选择板载 USB JTAG/Serial 设备。浏览器会核对固件、芯片和容量。**进入下载模式会暂时停止收信。** 请再核对板型，软件无法仅凭 USB 区分相同芯片的不同开发板。
 3. 读取并保存 4 MiB 备份，确认后再刷写。备份包含私人配置和短信，仅在本机处理。安装器按四个独立地址写入并逐段校验，重置 OTA 启动选择，不整片擦除。原厂或其它布局的历史数据不保证兼容。
 4. 写入后等待页面显示 DoubleCard-XXXX 热点和临时 WPA2 密码。错过时选「只读取配网信息」，点按一次 EN。只读模式只识别设置、换网和联网状态，不显示短信或完整日志。
