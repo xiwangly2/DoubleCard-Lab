@@ -8,7 +8,7 @@
 #include <ctype.h>
 
 typedef struct {
-    char ssid[33], pass[65], admin[32], confirm[32], hook[160], sign[80], style[8];
+    char ssid[33], pass[65], admin[32], confirm[32], hook[160], sign[80], style[8], auth[12];
     unsigned mask;
 } setup_form_t;
 
@@ -71,10 +71,15 @@ static inline const char *setup_parse(const char *body, setup_form_t *f)
 #define DC_FIELD(key) setup_field(body,#key,f->key,sizeof(f->key))
     if (!DC_FIELD(ssid) || !DC_FIELD(pass) || !DC_FIELD(admin) ||
         !DC_FIELD(confirm) || !DC_FIELD(hook) || !DC_FIELD(sign) ||
-        !DC_FIELD(style) || !setup_field(body,"mask",mask,sizeof(mask)))
+        !DC_FIELD(style) || !DC_FIELD(auth) || !setup_field(body,"mask",mask,sizeof(mask)))
         return "输入超长或编码有误";
 #undef DC_FIELD
     if (!*f->ssid) return "请选择或填写 2.4 GHz 网络";
+    if ((!strcmp(f->auth,"open") && *f->pass) ||
+        (strcmp(f->auth,"open") && !*f->pass)) return "请填写网络密码，或明确选择开放网络";
+    if (*f->auth && strcmp(f->auth,"open") && strcmp(f->auth,"wpa2") &&
+        strcmp(f->auth,"mixed") && strcmp(f->auth,"wpa3") && strcmp(f->auth,"manual"))
+        return "暂不支持此加密方式";
     if (*f->pass && (strlen(f->pass)<8 || (strlen(f->pass)==64 &&
         strspn(f->pass,"0123456789abcdefABCDEF")!=64))) return "请检查 Wi-Fi 密码长度";
     if (strlen(f->admin)<10 || strspn(f->admin,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&()*+,-./:;<=>?@[]^_{|}~")!=strlen(f->admin))

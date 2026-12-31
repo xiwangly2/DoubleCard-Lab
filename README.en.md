@@ -27,8 +27,10 @@ Save DoubleCard-offline.html to your computer and open it in desktop Chrome or E
 2. Select the onboard USB JTAG/Serial port. Download mode pauses the gateway. Confirm the C3-AA board visually. USB identifies the chip, not the board wiring.
 3. Read and save the private 4 MiB backup locally. Confirm to write the four verified segments. OTA selection is reset, with no full-chip erase. Different layouts may lose data.
 4. Wait for the DoubleCard-XXXX hotspot name and temporary WPA2 password. If needed, choose the read-only option and tap EN. The page recognizes setup, recovery and network status lines only.
-5. Connect your phone to the hotspot and open [192.168.4.1](http://192.168.4.1/). Choose Wi-Fi and an admin password. Feishu is optional. Check the group membership and select events per SIM before enabling notifications.
+5. Scan the first QR code to join the hotspot. If the captive portal does not open automatically, scan the second code or visit [192.168.4.1](http://192.168.4.1/). Choose Wi-Fi and an admin password. Feishu is optional. Check the group membership and select events per SIM before enabling notifications.
 6. Save the displayed LAN address and the separate recovery password. After about 30 seconds, reconnect to the same router, sign in and check both SIMs. Normal operation requires no PC.
+
+The wizard and recovery page scan nearby networks every 15 seconds until selection. Select an open, WPA2, mixed WPA2/WPA3 or WPA3 personal network, or enter a hidden SSID. Enterprise, WEP and OWE networks are unsupported. Captive portal detection depends on the phone. Both QR codes are generated locally.
 
 ### Network changes
 

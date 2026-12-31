@@ -19,6 +19,7 @@
 #include "net/mdns.h"
 #include "net/wifi.h"
 #include "net/recovery.h"
+#include "net/captive.h"
 #include "notify/notify.h"
 #include "ota/ota.h"
 #include "web/web_ui.h"
@@ -317,7 +318,10 @@ esp_err_t web_spawn_async3(httpd_req_t *req, web_async_fn fn, const char *arg1, 
 /* ---- 页面与配置 ---- */
 esp_err_t handler_root(httpd_req_t *req)
 {
-    if (wifi_recovery_on_ap(httpd_req_to_sockfd(req))) return handler_network(req);
+    if (wifi_recovery_on_ap(httpd_req_to_sockfd(req))) {
+        if (!dc_portal_canonical(req)) return dc_portal_redirect(req);
+        return handler_network(req);
+    }
     if (!web_require_auth(req)) {
         return ESP_OK;
     }
@@ -1328,6 +1332,13 @@ static esp_err_t register_uri(httpd_handle_t server, const char *uri, httpd_meth
     return err;
 }
 
+static esp_err_t handle_probes(httpd_req_t *req, httpd_err_code_t reason)
+{
+    if (req->method==HTTP_GET && wifi_recovery_on_ap(httpd_req_to_sockfd(req)))
+        return dc_portal_redirect(req);
+    return httpd_resp_send_err(req,reason,"Not found");
+}
+
 esp_err_t web_server_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
@@ -1346,8 +1357,11 @@ esp_err_t web_server_start(void)
         return err;
     }
 
+    httpd_register_err_handler(s_server,HTTPD_404_NOT_FOUND,handle_probes);
     register_uri(s_server, "/", HTTP_GET, handler_root);
     register_uri(s_server, "/network", HTTP_GET, handler_network);
+    register_uri(s_server, "/network/scan", HTTP_GET, handler_network);
+    register_uri(s_server, "/networks.js", HTTP_GET, handler_network);
     register_uri(s_server, "/network/info", HTTP_GET, handler_network);
     register_uri(s_server, "/network/start", HTTP_POST, handler_network);
     register_uri(s_server, "/network/replace", HTTP_POST, handler_network);

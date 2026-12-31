@@ -1,3 +1,4 @@
+import {showPairing} from './pairing.js';
 import {ESPLoader,Transport} from '@espressif/esptool-js';
 import {backup,getFirmware,hasLabLayout,identify,install,readBootLine,sha256,UserError} from './protocol.js';
 
@@ -181,11 +182,12 @@ async function monitor(current){
   }
   const connected=found.mode==='READY';
   view(4,connected?'设备已联网':found.mode==='SETUP'?'连接配网热点':'连接换网热点',
-    connected?'手机或电脑连到相同网络，在浏览器打开下方管理地址。':'手机连接下方热点，保持连接后在浏览器打开设置地址。请勿分享含密码的截图。',
+    connected?'手机或电脑连到相同网络，在浏览器打开下方管理地址。':'用手机系统相机扫第一个码，选择保持连接。若未弹出设置页，再扫第二个码。请勿分享二维码和密码。',
     '完成并清除信息',home,'再次读取',readOnly);
+  try{showPairing($('credentials'),found,document);}catch{note('二维码生成失败，请按下方名称和密码手动连接。');}
   if(!connected){info('热点',found.ssid);info('密码',found.key);}
   info(connected?'管理地址':'设置地址','http://'+(connected?found.ip:'192.168.4.1')+'/');
-  $('compat').textContent=connected?'已断开串口，可独立供电。':'请记下设置完成后手机页面显示的管理地址。';
+  $('compat').textContent=connected?'已断开串口，可独立供电。':'如提示密码错误，先忘记旧热点再扫最新的码。';
 }
 window.addEventListener('beforeunload',event=>{
   if(writing||loader){event.preventDefault();event.returnValue='';}

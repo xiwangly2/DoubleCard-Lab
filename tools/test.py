@@ -47,6 +47,7 @@ def test(tmp):
         print('PASS Feishu card layout, masked number and escaping')
     run('node',TESTS/'test_doublecard.cjs')
     run('node',TESTS/'test_setup.cjs')
+    run('node',TESTS/'test_networks.cjs')
 
 
 if __name__=='__main__':

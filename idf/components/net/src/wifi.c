@@ -1,5 +1,7 @@
 #include "net/wifi.h"
 #include "net/recovery.h"
+#include "net/captive.h"
+#include "net/scan.h"
 #include "driver/gpio.h"
 #include "esp_random.h"
 #include "lwip/sockets.h"
@@ -41,8 +43,10 @@ static char s_ip[16] = "0.0.0.0";
 static char s_ssid[33];
 static char s_pass[65];
 static bool s_loaded;
+static bool s_wpa3_only;
+static volatile bool s_switched;
 static volatile bool s_trial, s_rescue_up;
-typedef struct { char ssid[33], pass[65]; } saved_pair_t;
+typedef struct { char ssid[33], pass[65]; uint8_t wpa3; } saved_pair_t;
 static int s_fails;
 static bool s_fails_loaded;
 
@@ -143,8 +147,9 @@ static void load_credentials(void)
     if (nvs_open(WIFI_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
         saved_pair_t pair={0};
         size_t len=sizeof(pair);
-        if (nvs_get_blob(h,"profile1",&pair,&len)==ESP_OK && len==sizeof(pair) &&
+        if (nvs_get_blob(h,"profile1",&pair,&len)==ESP_OK && (len==sizeof(pair) || len==offsetof(saved_pair_t,wpa3)) &&
             pair.ssid[0] && pair.ssid[32]==0 && pair.pass[64]==0) {
+            s_wpa3_only=pair.wpa3==1;
             strlcpy(s_ssid,pair.ssid,sizeof(s_ssid));
             strlcpy(s_pass,pair.pass,sizeof(s_pass));
             explicit_bzero(&pair,sizeof(pair));
@@ -172,7 +177,7 @@ static void load_credentials(void)
            一旦 OTA 到不带 CONFIG_WIFI_* 的固件（比如 CI 包），设备就会变回"未配置"
            并进配网模式——看起来就像配置全丢了。首次使用就写进 NVS，之后任何固件都能连上。 */
         if (ssid[0] != '\0') {
-            if (wifi_save_credentials(ssid, pass) == ESP_OK) {
+            if (wifi_save_credentials(ssid, pass, "") == ESP_OK) {
                 log_line("WiFi 账号来自编译期配置，已写入 NVS 保存（%s）", ssid);
             } else {
                 log_line("WiFi 账号来自编译期配置，写入 NVS 失败");
@@ -199,7 +204,7 @@ int wifi_boot_fails(void)
     return s_fails;
 }
 
-esp_err_t wifi_save_credentials(const char *ssid, const char *pass)
+esp_err_t wifi_save_credentials(const char *ssid, const char *pass, const char *auth)
 {
     if (!ssid || ssid[0] == '\0') {
         return ESP_ERR_INVALID_ARG;
@@ -210,6 +215,7 @@ esp_err_t wifi_save_credentials(const char *ssid, const char *pass)
         return err;
     }
     saved_pair_t pair={0};
+    pair.wpa3=!strcmp(auth,"wpa3");
     strlcpy(pair.ssid,ssid,sizeof(pair.ssid));
     strlcpy(pair.pass,pass ? pass : "",sizeof(pair.pass));
     /* SSID 和密码一次提交，仍能读取旧版分开的两个键。 */
@@ -220,6 +226,7 @@ esp_err_t wifi_save_credentials(const char *ssid, const char *pass)
     if (err == ESP_OK) {
         snprintf(s_ssid, sizeof(s_ssid), "%s", ssid);
         snprintf(s_pass, sizeof(s_pass), "%s", pass ? pass : "");
+        s_wpa3_only=!strcmp(auth,"wpa3");
         s_loaded = true;
         s_fails = 0;
         s_fails_loaded = true;
@@ -446,11 +453,7 @@ esp_err_t wifi_start(uint32_t timeout_ms)
     load_credentials();
     memcpy(wifi_cfg.sta.ssid, s_ssid, strlen(s_ssid));
     memcpy(wifi_cfg.sta.password, s_pass, strlen(s_pass));
-    wifi_cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
-    if (strlen(s_pass) == 0) {
-        wifi_cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
-    }
-
+    dc_security(&wifi_cfg.sta,s_wpa3_only?"wpa3":"");
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), "wifi", "set mode");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg), "wifi", "set config");
     ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_NONE), "wifi", "disable power save");
@@ -566,6 +569,7 @@ bool wifi_recovery_key(char out[17])
     return rc==ESP_OK && strlen(out)==16;
 }
 
+bool wifi_switched(void) { return s_switched && s_rescue_up && wifi_connected(); }
 bool wifi_recovery_busy(void) { return s_trial; }
 bool wifi_recovery_active(void) { return s_rescue_up; }
 bool wifi_recovery_open(void)
@@ -577,12 +581,7 @@ bool wifi_recovery_open(void)
 
 bool wifi_recovery_on_ap(int fd)
 {
-    struct sockaddr_in addr={0};
-    socklen_t n=sizeof(addr);
-    esp_netif_ip_info_t ap;
-    return s_rescue_up && rescue_if && esp_netif_get_ip_info(rescue_if,&ap)==ESP_OK &&
-           getsockname(fd,(struct sockaddr *)&addr,&n)==0 && addr.sin_family==AF_INET &&
-           addr.sin_addr.s_addr==ap.ip.addr;
+    return s_rescue_up && dc_ap_socket(fd);
 }
 
 static bool open_recovery(void)
@@ -611,7 +610,9 @@ static bool open_recovery(void)
             explicit_bzero(&ap,sizeof(ap));
             return false;
         }
+        s_switched=false;
         s_rescue_up=true;
+        dc_captive_start(rescue_if);
         if (!s_connected) esp_timer_start_once(s_reconnect_timer,3*1000*1000);
     }
     /* 仅本地物理 USB，不能写入管理日志或发到推送通道。 */
@@ -642,6 +643,7 @@ static void recovery_loop(void *arg)
         if (action==DC_OPEN) {
             if (!open_recovery()) log_line("换网热点未能启动，继续尝试原网络");
         } else if (action==DC_CLOSE && esp_wifi_set_mode(WIFI_MODE_STA)==ESP_OK) {
+            dc_captive_stop();
             s_rescue_up=false;
             log_line("已关闭换网热点");
         }
@@ -665,13 +667,14 @@ void wifi_recovery_start(void)
 }
 
 /* 只从换网热点调用。请求期间不写其他设置，不让定时重连与本次试连竞争。 */
-bool wifi_change_network(const char *ssid, const char *pass, char ip[16])
+bool wifi_change_network(const char *ssid, const char *pass, const char *auth, char ip[16])
 {
     if (!rescue_lock || !s_rescue_up || !*ssid || strlen(ssid)>32 || strlen(pass)>64 ||
         xSemaphoreTake(rescue_lock,0)!=pdTRUE) return false;
     if (!s_rescue_up) { xSemaphoreGive(rescue_lock); return false; }
     s_trial=true;
     esp_timer_stop(s_reconnect_timer);
+    s_switched=false;
     rescue.manual=true;
     rescue.opened=now_ms();
     wifi_config_t old={0}, next={0};
@@ -680,7 +683,7 @@ bool wifi_change_network(const char *ssid, const char *pass, char ip[16])
     if (have_old) {
         memcpy(next.sta.ssid,ssid,strlen(ssid));
         memcpy(next.sta.password,pass,strlen(pass));
-        next.sta.threshold.authmode=*pass?WIFI_AUTH_WPA2_PSK:WIFI_AUTH_OPEN;
+        dc_security(&next.sta,auth);
         esp_wifi_disconnect();
         vTaskDelay(pdMS_TO_TICKS(300));
         xEventGroupClearBits(s_events,WIFI_CONNECTED_BIT);
@@ -690,13 +693,14 @@ bool wifi_change_network(const char *ssid, const char *pass, char ip[16])
             wifi_ap_record_t current={0};
             ok=(b & WIFI_CONNECTED_BIT) && esp_wifi_sta_get_ap_info(&current)==ESP_OK &&
                !strcmp((const char *)current.ssid,ssid) && strcmp(wifi_ip(),"0.0.0.0") &&
-               wifi_save_credentials(ssid,pass)==ESP_OK;
+               dc_matches(current.authmode,pass,auth) && wifi_save_credentials(ssid,pass,auth)==ESP_OK;
         }
         if (ok) {
             strlcpy(ip,wifi_ip(),16);
             app_config_t *cfg=config_lock();
             if (cfg->net_static) {cfg->net_static=false;config_save_locked();}
             config_unlock();
+            s_switched=true;
             rescue.manual=false;
             rescue.opened=now_ms();
             log_line("已切换 Wi-Fi，管理地址 http://%s/", ip);

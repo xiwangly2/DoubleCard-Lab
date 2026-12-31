@@ -14,6 +14,7 @@ button:disabled{opacity:.52;cursor:wait}small{color:#536d71;font-size:13px;displ
 #msg{margin:12px 0;color:#9e401a;font-weight:550}
 #dest{display:block;overflow-wrap:anywhere;font:700 20px/1.6 monospace;background:#dcf6ef;padding:14px;border-radius:9px;margin:14px 0;color:#075f54;user-select:all}
 [hidden]{display:none!important}
+.wlTop,.wlList button{display:flex;align-items:center;justify-content:space-between;gap:8px}.wlTop{margin:12px 0 6px}.wlTop button{width:auto;padding:5px 10px;margin:0;font-size:13px}.wlList{max-height:192px;overflow:auto;border-radius:9px}.wlList button{background:#f3f7f7;border:1px solid #d9e7e5;color:#173338;padding:9px 10px;margin:3px 0;font-size:14px;text-align:left}.wlList button[aria-pressed=true]{border-color:#08766e;background:#def6eb}.wlList span{overflow-wrap:anywhere}.wlList small{color:#476560;white-space:nowrap;margin:0;font-size:12px}.wlList button:disabled{opacity:.55;cursor:not-allowed}.wlOpen{width:17px;height:17px;margin:0 6px 0 0;vertical-align:middle}[hidden]{display:none!important}
 </style>
 <main>
 <header><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#076d66"/><path d="M8 9h9l4 4v12H8zm15 2h2l3 3v14H14" stroke="white" stroke-width="1.8" fill="none"/><path d="M11 16h7m-7 4h7" stroke="#7ee1c1" stroke-width="2"/></svg>DoubleCard Lab</header>
@@ -21,9 +22,13 @@ button:disabled{opacity:.52;cursor:wait}small{color:#536d71;font-size:13px;displ
 <h1>设置双卡网关</h1>
 <p>接入家庭网络后，开发板可独立工作。</p>
 <section><h2>1 · 连接 Wi-Fi</h2>
-<label>2.4 GHz 网络<input name="ssid" maxlength="32" list="nearby" required placeholder="选择或手动输入网络名称" autocapitalize="off"></label>
-<datalist id="nearby"></datalist>
-<label>Wi-Fi 密码<input name="pass" type="password" maxlength="64" placeholder="开放网络可留空"></label>
+<div class="wlTop"><strong>附近的 2.4 GHz 网络</strong><button class="wlRefresh" type="button">重新扫描</button></div>
+<div class="wlList" role="group" aria-label="附近网络"></div>
+<small class="wlInfo" role="status">正在扫描…</small>
+<label>Wi-Fi 名称<input name="ssid" maxlength="32" required autocomplete="off" autocapitalize="off" placeholder="点选上方网络或输入名称"></label>
+<input type="hidden" name="auth" value="manual">
+<label><input type="checkbox" class="wlOpen">开放网络，无需密码</label>
+<label>Wi-Fi 密码<input name="pass" type="password" required maxlength="64" autocomplete="new-password"></label>
 </section>
 <section><h2>2 · 设置管理密码</h2>
 <small>管理账号为 admin。请使用 10 至 31 位英文字母、数字或常用符号。</small>
@@ -42,7 +47,7 @@ button:disabled{opacity:.52;cursor:wait}small{color:#536d71;font-size:13px;displ
 <small>所选短信全文（可能含验证码）、来电号码及设备状态会发到群里。系统通知使用纯文本。请确认群成员可以查看。</small>
 </div></section>
 <div id="msg" role="status" aria-live="polite"></div>
-<button id="save">连接并保存</button>
+<button type="submit" id="save">连接并保存</button>
 <small>请保持连接设备热点。确认取得局域网地址后再保存。</small>
 <noscript>请用开启 JavaScript 的浏览器访问 192.168.4.1。</noscript>
 </form>
@@ -53,6 +58,7 @@ button:disabled{opacity:.52;cursor:wait}small{color:#536d71;font-size:13px;displ
 <p id="mdns"></p><p id="recovery"></p><small>如地址变化，也可在路由器查看。首次登录请核对双卡状态，并在推送通道测试通知。</small>
 </section>
 </main>
+<script src="/networks.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const form=$('setup');
@@ -76,11 +82,8 @@ function finish(r){
 async function status(){
   try{return finish(await (await fetch('/result',{cache:'no-store'})).json())}catch(e){return false}
 }
-status().then(async found=>{
-  if(found)return;
-  try{const r=await (await fetch('/scan',{cache:'no-store'})).json();
-    r.forEach(n=>{const opt=document.createElement('option');opt.value=n;$('nearby').append(opt)})}
-  catch(e){$('msg').textContent='可手动填写网络名称'}
+status().then(found=>{
+  if(!found && typeof bindNetworks==='function')bindNetworks('/scan',form);
 });
 form.onsubmit=async e=>{
   e.preventDefault();if(done||$('save').disabled)return;

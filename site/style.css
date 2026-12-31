@@ -91,3 +91,8 @@ progress{height:10px;accent-color:var(--green);width:100%}
 @media(max-width:365px){section{padding:19px 13px}.figure-title{gap:6px}.figure-title strong{font-size:12px}li:not(:last-child):after{margin:0}}
 
 #credentials b{min-width:0;overflow-wrap:anywhere} #compat{overflow-wrap:anywhere}
+#credentials .pair{display:flex;gap:12px;justify-content:center;background:none;padding:0 0 10px}
+#credentials .pair div{display:grid;place-items:center;gap:6px;flex:1;max-width:182px;min-width:0}
+#credentials .pair img{width:100%;aspect-ratio:1;object-fit:contain;image-rendering:pixelated;border-radius:6px}
+#credentials .pair span{font-size:13px;font-weight:600;color:#16554e;text-align:center}
+@media(max-width:380px){#credentials .pair{flex-direction:column;align-items:center}#credentials .pair div{width:95%}}

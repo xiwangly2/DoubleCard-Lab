@@ -7,6 +7,11 @@
 int main(void)
 {
     setup_form_t f;
+    assert(!setup_parse("ssid=Guest&pass=&auth=open&admin=Testing_123&confirm=Testing_123",&f));
+    assert(setup_parse("ssid=Guest&pass=&auth=wpa3&admin=Testing_123&confirm=Testing_123",&f));
+    assert(setup_parse(BASE "&auth=open",&f));
+    assert(setup_parse(BASE "&auth=enterprise",&f));
+    assert(!setup_parse(BASE "&auth=wpa3",&f));
     assert(!setup_parse(BASE,&f) && !f.mask && !f.hook[0]);
     assert(strcmp(f.ssid,"Demo+WiFi")==0);
     assert(!setup_parse(BASE HOOK "&style=text&mask=3",&f));

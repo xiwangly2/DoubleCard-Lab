@@ -35,7 +35,7 @@ const page=(await readFile('index.html','utf8')).replace('main.js',js).replace('
 await writeFile(root+'index.html',page);
 await copyFile('board.svg',root+'board.svg');
 await copyFile('mark.svg',root+'mark.svg');
-const notices=['../LICENSE','node_modules/@espressif/esptool-js/LICENSE','node_modules/esp-flasher-stub/LICENSE-APACHE',
+const notices=['../LICENSE','qrcode.LICENSE','node_modules/@espressif/esptool-js/LICENSE','node_modules/esp-flasher-stub/LICENSE-APACHE',
   'node_modules/esp-flasher-stub/LICENSE-MIT','node_modules/pako/LICENSE','node_modules/atob-lite/LICENSE.md'];
 const items=await Promise.all(notices.map(async f=>f+'\n\n'+await readFile(f,'utf8')));
 await writeFile(root+'licenses.txt',items.join('\n\n-----------------------\n\n'));

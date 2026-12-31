@@ -3,6 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {createHash} from 'node:crypto';
+import {showPairing} from '../pairing.js';
 import * as lib from '../protocol.js';
 
 const html=fs.readFileSync('standalone/DoubleCard-offline.html','utf8');
@@ -14,7 +15,8 @@ bundle.files=await Promise.all(lib.segments.map(async([name,address])=>({name,ad
 
 test('standalone embeds verified release files and blocks network requests',async()=>{
   assert.match(html,/connect-src 'none'/);
-  assert.doesNotMatch(html,/<script[^>]+src=|<link rel="stylesheet"|<img[^>]*src="(?!data:)/);
+  const markup=html.replace(/<script type="module">[\s\S]*?<\/script>/g,'');
+  assert.doesNotMatch(markup,/<script[^>]+src=|<link rel="stylesheet"|<img[^>]*src="(?!data:)/);
   for(const kind of ['script','style']){
     const source=html.match(new RegExp('<'+kind+'[^>]*>([\\s\\S]*?)</'+kind+'>'))[1];
     const digest=createHash('sha256').update(source).digest('base64');
@@ -27,6 +29,7 @@ test('standalone embeds verified release files and blocks network requests',asyn
 test('offline mode uses local bytes through save, explicit consent, reset and setup',async()=>{
   const el=()=>({children:[],textContent:'',append(){},replaceChildren(){},classList:{toggle(){}},removeAttribute(){},setAttribute(){},querySelector(){return this;}});
   const elements={};
+  const images=[];
   const node=id=>elements[id]??=el();
   node('localBundle').content={textContent:payload};
   node('steps').children=[el(),el(),el(),el()];
@@ -41,8 +44,8 @@ test('offline mode uses local bytes through save, explicit consent, reset and se
     async writeFlash(o){assert(saved);assert.equal(o.eraseAll,false);assert.equal(o.fileArray.length,4);written++}
     async after(){reset++}
   };
-  const mocked={...lib, __FIRMWARE__:bundle,ESPLoader:fakeLoader,Transport:class{async disconnect(){}},
-    location:{protocol:'file:'},document:{getElementById:node,createElement:el},
+  const mocked={...lib,showPairing, __FIRMWARE__:bundle,ESPLoader:fakeLoader,Transport:class{async disconnect(){}},
+    location:{protocol:'file:'},document:{getElementById:node,createElement:tag=>{const e=el();if(tag==="img")images.push(e);return e;}},
     window:{isSecureContext:true,addEventListener(){},async showSaveFilePicker(){return {async createWritable(){return {async write(v){saved=v;},async close(){}}},async getFile(){return{async arrayBuffer(){return saved;}}}}}},
     navigator:{serial:{requestPort:async()=>fakePort}},crypto,isSecureContext:true,
     fetch:async()=>{fetches++;throw new Error('No Internet');},TextDecoder,TextEncoder,atob,setTimeout,clearTimeout,Uint8Array};
@@ -55,4 +58,5 @@ test('offline mode uses local bytes through save, explicit consent, reset and se
   await new Promise(r=>setImmediate(r));
   assert.equal(written,1);assert.equal(reset,1);assert.equal(fetches,0);
   assert.equal(node('title').textContent,'连接配网热点');
+  assert.equal(images.length,2);assert(images.every(x=>x.src.startsWith('data:image/gif;base64,')));
 });

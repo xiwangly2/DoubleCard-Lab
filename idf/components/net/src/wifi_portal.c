@@ -24,72 +24,13 @@
 #include "freertos/task.h"
 #include "net/wifi.h"
 #include "net/recovery.h"
+#include "net/captive.h"
+#include "net/scan.h"
 
-#define PORTAL_AP_MAX 20
 #define PORTAL_BODY_MAX 2048
-
-typedef struct {
-    char ssid[33];
-    int rssi;
-} portal_ap_t;
 
 static httpd_handle_t s_server;
 static char s_ap_ssid[33];
-static portal_ap_t s_aps[PORTAL_AP_MAX];
-static int s_ap_count;
-
-static void scan_nearby(void)
-{
-    s_ap_count = 0;
-    wifi_scan_config_t cfg = {0};
-    if (esp_wifi_scan_start(&cfg, true) != ESP_OK) {
-        return;
-    }
-    uint16_t num = 0;
-    esp_wifi_scan_get_ap_num(&num);
-    if (num == 0) {
-        return;
-    }
-    if (num > PORTAL_AP_MAX) {
-        num = PORTAL_AP_MAX;
-    }
-    wifi_ap_record_t *recs = calloc(num, sizeof(wifi_ap_record_t));
-    if (!recs) {
-        return;
-    }
-    if (esp_wifi_scan_get_ap_records(&num, recs) == ESP_OK) {
-        for (int i = 0; i < (int)num && s_ap_count < PORTAL_AP_MAX; i++) {
-            if (recs[i].ssid[0] == '\0') {
-                continue;
-            }
-            bool dup = false;
-            for (int j = 0; j < s_ap_count; j++) {
-                if (strcmp(s_aps[j].ssid, (const char *)recs[i].ssid) == 0) {
-                    dup = true;
-                    break;
-                }
-            }
-            if (dup) {
-                continue;
-            }
-            snprintf(s_aps[s_ap_count].ssid, sizeof(s_aps[s_ap_count].ssid), "%s",
-                     (const char *)recs[i].ssid);
-            s_aps[s_ap_count].rssi = recs[i].rssi;
-            s_ap_count++;
-        }
-        /* 信号强的排前面，一眼就能认出家里的网络 */
-        for (int i = 1; i < s_ap_count; i++) {
-            portal_ap_t cur = s_aps[i];
-            int j = i - 1;
-            while (j >= 0 && s_aps[j].rssi < cur.rssi) {
-                s_aps[j + 1] = s_aps[j];
-                j--;
-            }
-            s_aps[j + 1] = cur;
-        }
-    }
-    free(recs);
-}
 
 /* 只在首次配网时运行。连接路由器期间保留热点，成功后留出记录地址的时间。 */
 extern const char _binary_setup_html_start[];
@@ -98,13 +39,7 @@ static esp_netif_t *sta;
 
 static bool on_setup_ap(httpd_req_t *req)
 {
-    struct sockaddr_in local = {0};
-    socklen_t len = sizeof(local);
-    esp_netif_ip_info_t ap;
-    esp_netif_t *net = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
-    return net && esp_netif_get_ip_info(net, &ap) == ESP_OK &&
-           getsockname(httpd_req_to_sockfd(req), (struct sockaddr *)&local, &len) == 0 &&
-           local.sin_family == AF_INET && local.sin_addr.s_addr == ap.ip.addr;
+    return dc_ap_socket(httpd_req_to_sockfd(req));
 }
 
 static esp_err_t response(httpd_req_t *req, const char *error)
@@ -128,23 +63,11 @@ static esp_err_t handler_get(httpd_req_t *req)
 {
     if (!on_setup_ap(req)) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Setup AP only");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    if (!dc_portal_canonical(req) || (strcmp(req->uri,"/") && strcmp(req->uri,"/scan") &&
+        strcmp(req->uri,"/result") && strcmp(req->uri,"/networks.js"))) return dc_portal_redirect(req);
     if (!strcmp(req->uri, "/result")) return response(req, NULL);
-    if (!strcmp(req->uri, "/scan")) {
-        sbuf_t out;
-        sbuf_init(&out);
-        sbuf_append(&out,"[");
-        for (int i = 0; i < s_ap_count; ++i) {
-            if (i) sbuf_append_char(&out, ',');
-            sbuf_append_char(&out,'"');
-            util_json_escape(&out, s_aps[i].ssid);
-            sbuf_append_char(&out,'"');
-        }
-        sbuf_append(&out,"]");
-        httpd_resp_set_type(req, "application/json");
-        esp_err_t rc=httpd_resp_sendstr(req, out.oom ? "[]" : sbuf_cstr(&out));
-        sbuf_free(&out);
-        return rc;
-    }
+    if (!strcmp(req->uri,"/networks.js")) return dc_scan_script(req);
+    if (!strcmp(req->uri,"/scan")) return dc_scan_response(req);
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req,"X-Frame-Options","DENY");
     return httpd_resp_sendstr(req, _binary_setup_html_start);
@@ -155,7 +78,7 @@ static bool connect_trial(const setup_form_t *f, char *ip, size_t cap)
     wifi_config_t cfg = {0};
     memcpy(cfg.sta.ssid, f->ssid, strlen(f->ssid));
     memcpy(cfg.sta.password, f->pass, strlen(f->pass));
-    cfg.sta.threshold.authmode = f->pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    dc_security(&cfg.sta,f->auth);
     esp_wifi_disconnect();
     vTaskDelay(pdMS_TO_TICKS(300));
     bool valid = esp_wifi_set_config(WIFI_IF_STA, &cfg) == ESP_OK;
@@ -166,7 +89,7 @@ static bool connect_trial(const setup_form_t *f, char *ip, size_t cap)
         esp_netif_ip_info_t info = {0};
         wifi_ap_record_t ap = {0};
         if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK &&
-            !strcmp((const char *)ap.ssid, f->ssid) &&
+            !strcmp((const char *)ap.ssid, f->ssid) && dc_matches(ap.authmode,f->pass,f->auth) &&
             esp_netif_is_netif_up(sta) && esp_netif_get_ip_info(sta, &info)==ESP_OK && info.ip.addr) {
             snprintf(ip,cap,IPSTR,IP2STR(&info.ip));
             return true;
@@ -186,7 +109,7 @@ static esp_err_t persist(const setup_form_t *f)
 #define STEP(call) do { if (err == ESP_OK) err = (call); } while (0)
     STEP(nvs_set_u8(h,"dcPending",1));
     STEP(nvs_commit(h));
-    STEP(wifi_save_credentials(f->ssid,f->pass));
+    STEP(wifi_save_credentials(f->ssid,f->pass,f->auth));
     STEP(nvs_set_u8(h,"netStatic",0));
     if (f->hook[0]) {
         if (err==ESP_OK && !box_set_rule(0,(uint8_t)f->mask)) err=ESP_FAIL;
@@ -218,7 +141,7 @@ static void reboot_task(void *arg)
 static esp_err_t handler_save(httpd_req_t *req)
 {
     char marker[8];
-    if (!on_setup_ap(req) ||
+    if (!on_setup_ap(req) || !dc_portal_canonical(req) ||
         httpd_req_get_hdr_value_str(req,"X-DoubleCard-Setup",marker,sizeof(marker))!=ESP_OK ||
         strcmp(marker,"1")) return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Setup AP only");
     if (*address) return response(req,NULL);
@@ -270,7 +193,6 @@ esp_err_t wifi_portal_start(void)
     snprintf(s_ap_ssid,sizeof(s_ap_ssid),"DoubleCard-%02X%02X",mac[4],mac[5]);
     uint8_t s_pin[12];
     esp_fill_random(s_pin,sizeof(s_pin));
-    scan_nearby();
     ESP_RETURN_ON_ERROR(esp_wifi_stop(),"setup","stop STA");
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_APSTA),"setup","APSTA");
     wifi_config_t ap={0};
@@ -279,11 +201,12 @@ esp_err_t wifi_portal_start(void)
     ap.ap.max_connection=1;
     ap.ap.authmode=WIFI_AUTH_WPA2_PSK;
     const char letters[]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    /* 扫描前的 RF 随机数，停止 STA 后不重新取熵。 */
+    /* 使用前面取得的 RF 随机数，停止 STA 后不重新取熵。 */
     for (int i=0;i<12;i++) ap.ap.password[i]=letters[s_pin[i]&31];
     explicit_bzero(s_pin,sizeof(s_pin));
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_AP,&ap),"setup","AP");
     ESP_RETURN_ON_ERROR(esp_wifi_start(),"setup","start");
+    dc_captive_start(esp_netif_get_handle_from_ifkey("WIFI_AP_DEF"));
     httpd_config_t cfg=HTTPD_DEFAULT_CONFIG();
     cfg.stack_size=8192;
     cfg.max_open_sockets=3;

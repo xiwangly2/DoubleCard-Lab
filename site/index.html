@@ -53,10 +53,10 @@
 <h2>使用帮助</h2>
 <details open><summary>首次安装，需要准备什么？</summary>
 <p>适用 4 MiB 的 C3-AA 双模组板。使用桌面版 Chrome 或 Edge 通过 HTTPS 打开本页，无需安装 Python。关闭可能占用串口的软件。选择设备会让网关暂时停止工作，请先确认不在通话或收发短信。</p>
-<p>按提示保存 4 MiB 备份，再确认写入。请勿断电、刷新页面或让电脑休眠。刷写后页面会读取临时热点密码，手机连接该热点后访问 <strong>http://192.168.4.1/</strong>，按向导设置 Wi-Fi 和管理密码，飞书可选。请单独记下换网密码。</p></details>
+<p>按提示保存 4 MiB 备份，再确认写入。请勿断电、刷新页面或让电脑休眠。刷写后页面会读取临时热点密码，用相机扫码连接。没有弹出门户时扫第二个码，或访问 <strong>http://192.168.4.1/</strong>，按向导设置 Wi-Fi 和管理密码，飞书可选。请单独记下换网密码。</p></details>
 <details><summary>如何换路由器或恢复 Wi-Fi？</summary>
 <p>已联网时，在设备后台「设备 → 更换 Wi-Fi」查看换网热点密码并开启热点。无法联网时，正常开机后按住 BOOT 5 秒。如果忘记热点密码，先接 USB，选择上方「只读取配网信息」，再长按 BOOT。</p>
-<p>用手机连接 DoubleCard-XXXX，打开 http://192.168.4.1/，用原管理员账号登录，仅修改 Wi-Fi。连不上新网络会保留原配置。Wi-Fi 离线 10 分钟也会自动开换网热点，最长 15 分钟。旧版没有此功能时需先升级。</p></details>
+<p>用手机扫码连接 DoubleCard-XXXX，打开 http://192.168.4.1/，用原管理员账号登录，仅修改 Wi-Fi。连不上新网络会保留原配置。Wi-Fi 离线 10 分钟也会自动开换网热点，最长 15 分钟。旧版没有此功能时需先升级。</p></details>
 <details><summary>已有网关，升级会清空短信或设置吗？</summary>
 <p>已有 dc_inbox 分区的版本，日常推荐从设备后台上传 <a href="https://github.com/xiwangly2/DoubleCard-Lab/releases/download/@@TAG@@/DoubleCard-ota.bin">OTA 文件</a>。本页按四个地址分段写入，保留同布局的 NVS 和收件箱，重置 OTA 启动选择。其他布局、原厂短信与设置不保证兼容。旧管理密码不足 10 位的设备会重新进入设置向导。</p></details>
 <details><summary>找不到串口或连接失败怎么办？</summary>

@@ -30,7 +30,7 @@ bool wifi_configured(void);
 const char *wifi_ssid(void);
 
 /** 写入新账号到 NVS（配网页面 / 网页修改 WiFi 用），下次启动生效。 */
-esp_err_t wifi_save_credentials(const char *ssid, const char *pass);
+esp_err_t wifi_save_credentials(const char *ssid, const char *pass, const char *auth);
 
 /** 连接失败的启动次数。换网热点由运行期离线计时器独立处理。 */
 int wifi_boot_fails(void);

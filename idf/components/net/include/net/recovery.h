@@ -46,4 +46,5 @@ bool wifi_recovery_on_ap(int socket_fd);
 bool wifi_recovery_open(void);
 bool wifi_recovery_active(void);
 bool wifi_recovery_busy(void);
-bool wifi_change_network(const char *ssid, const char *pass, char ip[16]);
+bool wifi_switched(void);
+bool wifi_change_network(const char *ssid, const char *pass, const char *auth, char ip[16]);

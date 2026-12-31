@@ -6,3 +6,4 @@
 - The eSIM user interface acknowledges [lpac](https://github.com/estkme-group/lpac) and [euicc-go](https://github.com/damonto/euicc-go) as references. No external PC eSIM tools, vendor firmware dumps or Android application assets are distributed here.
 - [SmsForwarder](https://github.com/pppscn/SmsForwarder) inspired the Feishu card layout. The card JSON is generated locally by DoubleCard Lab.
 - The browser installer bundles [Espressif esptool-js](https://github.com/espressif/esptool-js), esp-flasher-stub, pako and atob-lite. Their pinned dependencies are listed in site/package-lock.json. The deployed site includes the license texts in licenses.txt.
+- Pairing QR images use [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT). See site/qrcode.LICENSE. QR generation stays in the browser.
