@@ -44,8 +44,11 @@ esp_err_t dc_scan_response(httpd_req_t *req)
     wifi_scan_config_t cfg={0};
     cfg.scan_time.active.min=45;
     cfg.scan_time.active.max=110;
-    if (esp_wifi_scan_start(&cfg,true)!=ESP_OK)
+    if (!wifi_scan_acquire())return httpd_resp_sendstr(req,"{\"busy\":true}");
+    if (esp_wifi_scan_start(&cfg,true)!=ESP_OK){
+        wifi_scan_release();
         return httpd_resp_sendstr(req,"{\"busy\":true}");
+    }
     seen_t seen[20];
     unsigned used=0;
     sbuf_t out;
@@ -68,6 +71,7 @@ esp_err_t dc_scan_response(httpd_req_t *req)
         sbuf_printf(&out,"\",\"mode\":\"%s\",\"channel\":%u,\"rssi\":%d}",auth,ap.primary,ap.rssi);
     }
     esp_wifi_clear_ap_list();
+    wifi_scan_release();
     sbuf_append(&out,"]");
     esp_err_t rc=httpd_resp_sendstr(req,out.oom?"{\"busy\":true}":sbuf_cstr(&out));
     sbuf_free(&out);

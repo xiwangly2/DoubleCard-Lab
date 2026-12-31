@@ -17,6 +17,18 @@
 | POST /api/v1/rules | channel=0 为邮件，1 起为推送通道。mask 为 0–15 的十进制。按通道单独保存 |
 | POST /api/v1/sms | 表单提供 sim=1 或 2、phone、content。会产生真实短信和可能的费用。单条短信，中文按 70 字以内使用。提交不代表对端收到，超时请核实后再决定是否重发 |
 
+## 已保存网络和卡状态
+
+多网络版本支持登录后从普通局域网访问以下接口。换网热点禁止读取和改动已保存网络列表。沿用上述认证与 POST 请求头。
+
+| 方法 | 用途 |
+| --- | --- |
+| GET /network/profiles | fixed 表示固定 IP。networks 按优先级排列，每项只含 ssid、current 和 auth（personal、wpa3 或 open） |
+| POST /network/profiles | action=save，ssid、pass、auth。添加或更新非当前的备用网络，8–63 字节密码。auth 可为 manual、wpa2、mixed 或 wpa3，wpa3 仅允许 WPA3 |
+| POST /network/profiles | action=prefer、remove 或 trial，另传 ssid。分别设为首选、忘记非当前网络、从首选网络临时试连。试连响应代表操作已排队，回切需要首选网络稳定可见 |
+
+GET /api/v1/status 的 sims 新增 sim_state（ready、absent、locked、fault、pending、unknown）。该字段是最近一次读卡结果，通知还需要连续确认。旧字段 present 表示模组初始化结束。请分开看 sim_state 和 stat，csq 为 99 表示信号未知。
+
 ## 分卡规则
 
 | 勾选事件 | 加值 |

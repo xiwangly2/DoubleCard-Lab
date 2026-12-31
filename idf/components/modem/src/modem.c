@@ -337,6 +337,9 @@ static void handle_urc(void *user, const char *line)
         char status[32];
         snprintf(status, sizeof(status), "%s", st);
         util_trim(status);
+        // URCs only wake the guard. A fresh CPIN query confirms any change.
+        dc_card_t hint=dc_card_parse(line);
+        if(ctx->netmon && hint!=CARD_UNKNOWN && hint!=ctx->last.card)xTaskNotifyGive(ctx->netmon);
         if (strcmp(status, "READY") == 0) {
             ctx->sms_cfg_dirty = true;
             MODEM_LOG_LINE(ctx->port->slot, "[SIM] +CPIN: READY，复核短信直报配置");

@@ -22,7 +22,7 @@ def test(tmp):
         (tmp/name).write_text('#pragma once\n')
     (tmp/'sdkconfig.h').write_text('#define CONFIG_SMSF_BOARD_DUAL_ML307A 1\n')
     inc = [tmp, C/'core/include', C/'net/src', C/'net/include', C/'modem/include', C/'notify/src']
-    for name in ['setup','recovery','inbox','sms_limits','feishu_card']:
+    for name in ['setup','recovery','auto','inbox','sms_limits','feishu_card']:
         binary = tmp / (name + ('.exe' if WIN else ''))
         sources = [TESTS/('test_'+name+'.c')]
         if name=='feishu_card':
@@ -48,6 +48,7 @@ def test(tmp):
     run('node',TESTS/'test_doublecard.cjs')
     run('node',TESTS/'test_setup.cjs')
     run('node',TESTS/'test_networks.cjs')
+    run('node',TESTS/'test_profiles.cjs')
 
 
 if __name__=='__main__':

@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "net/profiles.h"
 
 typedef struct {
     bool connected;
@@ -69,3 +70,12 @@ void wifi_apply_net_config(void);
  */
 esp_err_t wifi_save_net_config(bool use_static, const char *ip, const char *gw, const char *mask,
                                const char *dns, char *err, size_t errcap);
+
+typedef struct {
+    int count,current;
+    bool fixed;
+    struct {char ssid[33];bool protected_net,wpa3;} rows[DC_WIFI_MAX];
+} wifi_saved_t;
+
+bool wifi_saved_list(wifi_saved_t *out);
+const char *wifi_saved_edit(const char *action,const char *ssid,const char *pass,bool wpa3);

@@ -1,4 +1,5 @@
 #include "net/wifi.h"
+#include "net/profiles.h"
 #include "net/recovery.h"
 #include "net/captive.h"
 #include "net/scan.h"
@@ -28,6 +29,7 @@
 #include "freertos/event_groups.h"
 
 #define WIFI_CONNECTED_BIT BIT0
+#define WIFI_TRIAL_FAILED BIT1
 
 static EventGroupHandle_t s_events;
 static esp_netif_t *s_netif;
@@ -46,7 +48,17 @@ static bool s_loaded;
 static bool s_wpa3_only;
 static volatile bool s_switched;
 static volatile bool s_trial, s_rescue_up;
-typedef struct { char ssid[33], pass[65]; uint8_t wpa3; } saved_pair_t;
+static dc_profiles_t profiles;
+static dc_roam_t roam={.candidate=-1};
+static int requested=-1;
+static uint32_t request_at;
+static void use_pair(const saved_pair_t *p)
+{
+    strlcpy(s_ssid,p->ssid,sizeof(s_ssid));
+    strlcpy(s_pass,p->pass,sizeof(s_pass));
+    s_wpa3_only=p->wpa3==1;
+    s_loaded=true;
+}
 static int s_fails;
 static bool s_fails_loaded;
 
@@ -81,7 +93,10 @@ static void event_handler(void *arg, esp_event_base_t base, int32_t id, void *da
             if (s_events) {
                 xEventGroupClearBits(s_events, WIFI_CONNECTED_BIT);
             }
-            if (s_trial) break;
+            if (s_trial) {
+                if (s_events)xEventGroupSetBits(s_events,WIFI_TRIAL_FAILED);
+                break;
+            }
             log_line("WiFi 断开，3 秒后重连");
             if (s_reconnect_timer) {
                 esp_timer_stop(s_reconnect_timer);
@@ -145,10 +160,20 @@ static void load_credentials(void)
     bool from_nvs = false;
     nvs_handle_t h;
     if (nvs_open(WIFI_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        size_t bytes=sizeof(profiles);
+        if(nvs_get_blob(h,"wlans2",&profiles,&bytes)==ESP_OK && bytes==sizeof(profiles) &&
+           dc_profiles_valid(&profiles)) {
+            use_pair(&profiles.entries[0]);
+            nvs_close(h);
+            return;
+        }
+        explicit_bzero(&profiles,sizeof(profiles));
         saved_pair_t pair={0};
         size_t len=sizeof(pair);
         if (nvs_get_blob(h,"profile1",&pair,&len)==ESP_OK && (len==sizeof(pair) || len==offsetof(saved_pair_t,wpa3)) &&
             pair.ssid[0] && pair.ssid[32]==0 && pair.pass[64]==0) {
+            profiles.count=1;
+            profiles.entries[0]=pair;
             s_wpa3_only=pair.wpa3==1;
             strlcpy(s_ssid,pair.ssid,sizeof(s_ssid));
             strlcpy(s_pass,pair.pass,sizeof(s_pass));
@@ -165,6 +190,11 @@ static void load_credentials(void)
             }
         }
         nvs_close(h);
+    }
+    if(from_nvs){
+        profiles.count=1;
+        strlcpy(profiles.entries[0].ssid,s_ssid,33);
+        strlcpy(profiles.entries[0].pass,s_pass,65);
     }
     if (!from_nvs) {
         char ssid[33];
@@ -204,33 +234,42 @@ int wifi_boot_fails(void)
     return s_fails;
 }
 
+static esp_err_t persist_profiles(const dc_profiles_t *next)
+{
+    if(!dc_profiles_valid(next))return ESP_ERR_INVALID_ARG;
+    nvs_handle_t h;
+    esp_err_t err=nvs_open(WIFI_NVS_NS,NVS_READWRITE,&h);
+    if(err!=ESP_OK)return err;
+    err=nvs_set_blob(h,"wlans2",next,sizeof(*next));
+    if(err==ESP_OK)err=nvs_commit(h);
+    if(err==ESP_OK){
+        profiles=*next;
+        roam=(dc_roam_t){.candidate=-1,.checked=(uint32_t)(esp_timer_get_time()/1000)};
+        requested=-1;
+        // Keep the primary readable by the previous single-network firmware.
+        if(nvs_set_blob(h,"profile1",next->entries,sizeof(saved_pair_t))!=ESP_OK ||
+           nvs_commit(h)!=ESP_OK)log_line("旧版 Wi-Fi 兼容副本未更新");
+    }
+    nvs_close(h);
+    return err;
+}
+
 esp_err_t wifi_save_credentials(const char *ssid, const char *pass, const char *auth)
 {
-    if (!ssid || ssid[0] == '\0') {
-        return ESP_ERR_INVALID_ARG;
+    if(!ssid || !*ssid || strlen(ssid)>32 || (pass && strlen(pass)>64))return ESP_ERR_INVALID_ARG;
+    load_credentials();
+    dc_profiles_t next=profiles;
+    saved_pair_t value={.wpa3=!strcmp(auth,"wpa3")};
+    strlcpy(value.ssid,ssid,sizeof(value.ssid));
+    strlcpy(value.pass,pass?pass:"",sizeof(value.pass));
+    esp_err_t err=dc_put(&next,&value,true)?persist_profiles(&next):ESP_ERR_NO_MEM;
+    if(err==ESP_OK){
+        use_pair(&value);
+        s_fails=0;
+        s_fails_loaded=true;
     }
-    nvs_handle_t h;
-    esp_err_t err = nvs_open(WIFI_NVS_NS, NVS_READWRITE, &h);
-    if (err != ESP_OK) {
-        return err;
-    }
-    saved_pair_t pair={0};
-    pair.wpa3=!strcmp(auth,"wpa3");
-    strlcpy(pair.ssid,ssid,sizeof(pair.ssid));
-    strlcpy(pair.pass,pass ? pass : "",sizeof(pair.pass));
-    /* SSID 和密码一次提交，仍能读取旧版分开的两个键。 */
-    err=nvs_set_blob(h,"profile1",&pair,sizeof(pair));
-    explicit_bzero(&pair,sizeof(pair));
-    if (err==ESP_OK) err=nvs_commit(h);
-    nvs_close(h);
-    if (err == ESP_OK) {
-        snprintf(s_ssid, sizeof(s_ssid), "%s", ssid);
-        snprintf(s_pass, sizeof(s_pass), "%s", pass ? pass : "");
-        s_wpa3_only=!strcmp(auth,"wpa3");
-        s_loaded = true;
-        s_fails = 0;
-        s_fails_loaded = true;
-    }
+    explicit_bzero(&next,sizeof(next));
+    explicit_bzero(&value,sizeof(value));
     return err;
 }
 
@@ -459,7 +498,7 @@ esp_err_t wifi_start(uint32_t timeout_ms)
     ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_NONE), "wifi", "disable power save");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), "wifi", "wifi start");
 
-    log_line("连接 WiFi: %s", s_ssid);
+    log_line("正在连接首选 Wi-Fi");
     EventBits_t bits = xEventGroupWaitBits(s_events, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE,
                                            pdMS_TO_TICKS(timeout_ms));
     if (bits & WIFI_CONNECTED_BIT) {
@@ -578,6 +617,16 @@ bool wifi_recovery_key(char out[17])
 
 bool wifi_switched(void) { return s_switched && s_rescue_up && wifi_connected(); }
 bool wifi_recovery_busy(void) { return s_trial; }
+/* The driver holds one result list, shared by automatic and interactive scans.
+ * First-run setup has no roaming task. */
+bool wifi_scan_acquire(void)
+{
+    return !rescue_lock || xSemaphoreTake(rescue_lock,0)==pdTRUE;
+}
+void wifi_scan_release(void)
+{
+    if(rescue_lock)xSemaphoreGive(rescue_lock);
+}
 bool wifi_recovery_active(void) { return s_rescue_up; }
 bool wifi_recovery_open(void)
 {
@@ -653,6 +702,9 @@ static bool open_recovery(bool help)
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time()/1000); }
 
+static bool (*update_busy)(void);
+static void auto_roam(uint32_t tick);
+
 static void recovery_loop(void *arg)
 {
     (void)arg;
@@ -677,12 +729,15 @@ static void recovery_loop(void *arg)
             log_line("已关闭换网热点");
         }
         rescue.active=s_rescue_up;
+        if (!s_rescue_up && !s_trial && !rescue.down && !rescue_request &&
+            action==DC_NOOP && profiles.count>1 && (!update_busy || !update_busy()))auto_roam(tick);
         xSemaphoreGive(rescue_lock);
     }
 }
 
-void wifi_recovery_start(void)
+void wifi_recovery_start(bool (*updating)(void))
 {
+    update_busy=updating;
     if (!s_events || rescue_lock) return;
     const gpio_config_t cfg={.pin_bit_mask=1ULL<<GPIO_NUM_9,.mode=GPIO_MODE_INPUT,
         .pull_up_en=GPIO_PULLUP_ENABLE,.intr_type=GPIO_INTR_DISABLE};
@@ -695,22 +750,13 @@ void wifi_recovery_start(void)
     }
 }
 
-/* 只从换网热点调用。请求期间不写其他设置，不让定时重连与本次试连竞争。 */
-bool wifi_change_network(const char *ssid, const char *pass, const char *auth, char ip[16])
+/* Caller owns rescue_lock. Trial and rollback share the exact SSID, security and IP checks. */
+static bool switch_locked(const char *ssid,const char *pass,const char *auth,char ip[16],bool manual)
 {
-    if (!rescue_lock || !s_rescue_up || !*ssid || strlen(ssid)>32 || strlen(pass)>64 ||
-        xSemaphoreTake(rescue_lock,0)!=pdTRUE) return false;
-    // Do not begin a new trial at the end of the physical window. No remote renewal.
-    if (!s_rescue_up || (s_help && (s_switched ||
-        now_ms()-rescue.help_start >= (DC_HELP_LIFE-21u)*1000u))) {
-        xSemaphoreGive(rescue_lock);
-        return false;
-    }
     s_trial=true;
     esp_timer_stop(s_reconnect_timer);
     s_switched=false;
-    rescue.manual=true;
-    rescue.opened=now_ms();
+    if(manual){rescue.manual=true;rescue.opened=now_ms();}
     wifi_config_t old={0}, next={0};
     bool have_old=esp_wifi_get_config(WIFI_IF_STA,&old)==ESP_OK;
     bool ok=false;
@@ -720,16 +766,20 @@ bool wifi_change_network(const char *ssid, const char *pass, const char *auth, c
         dc_security(&next.sta,auth);
         esp_wifi_disconnect();
         vTaskDelay(pdMS_TO_TICKS(300));
-        xEventGroupClearBits(s_events,WIFI_CONNECTED_BIT);
+        xEventGroupClearBits(s_events,WIFI_CONNECTED_BIT|WIFI_TRIAL_FAILED);
         esp_netif_dhcpc_start(s_netif);
         if (esp_wifi_set_config(WIFI_IF_STA,&next)==ESP_OK && esp_wifi_connect()==ESP_OK) {
-            EventBits_t b=xEventGroupWaitBits(s_events,WIFI_CONNECTED_BIT,pdFALSE,pdTRUE,pdMS_TO_TICKS(18000));
+            EventBits_t b=xEventGroupWaitBits(s_events,WIFI_CONNECTED_BIT|WIFI_TRIAL_FAILED,pdFALSE,pdFALSE,pdMS_TO_TICKS(18000));
             wifi_ap_record_t current={0};
             ok=(b & WIFI_CONNECTED_BIT) && esp_wifi_sta_get_ap_info(&current)==ESP_OK &&
                !strcmp((const char *)current.ssid,ssid) && strcmp(wifi_ip(),"0.0.0.0") &&
-               dc_matches(current.authmode,pass,auth) && wifi_save_credentials(ssid,pass,auth)==ESP_OK;
+               dc_matches(current.authmode,pass,auth) && (!manual || wifi_save_credentials(ssid,pass,auth)==ESP_OK);
         }
-        if (ok) {
+        if (ok && !manual) {
+            int idx=dc_find(&profiles,ssid);
+            use_pair(&profiles.entries[idx]);
+            log_line("Wi-Fi 已自动连接优先级 %d，地址 http://%s/",idx+1,wifi_ip());
+        } else if (ok) {
             strlcpy(ip,wifi_ip(),16);
             app_config_t *cfg=config_lock();
             if (cfg->net_static) {cfg->net_static=false;config_save_locked();}
@@ -751,6 +801,126 @@ bool wifi_change_network(const char *ssid, const char *pass, const char *auth, c
     explicit_bzero(&next,sizeof(next));
     s_trial=false;
     if (!wifi_connected()) esp_timer_start_once(s_reconnect_timer,3*1000*1000);
+    return ok;
+}
+
+bool wifi_change_network(const char *ssid,const char *pass,const char *auth,char ip[16])
+{
+    if (!rescue_lock || !s_rescue_up || !*ssid || strlen(ssid)>32 || strlen(pass)>64 ||
+        xSemaphoreTake(rescue_lock,0)!=pdTRUE) return false;
+    bool allowed=s_rescue_up && (!s_help || (!s_switched &&
+        now_ms()-rescue.help_start < (DC_HELP_LIFE-21u)*1000u));
+    bool ok=allowed && switch_locked(ssid,pass,auth,ip,true);
     xSemaphoreGive(rescue_lock);
     return ok;
+}
+
+static bool fixed_ip(void)
+{
+    app_config_t *cfg=config_lock();
+    bool fixed=cfg->net_static;
+    config_unlock();
+    return fixed;
+}
+
+bool wifi_saved_list(wifi_saved_t *out)
+{
+    if(!rescue_lock || xSemaphoreTake(rescue_lock,0)!=pdTRUE)return false;
+    out->fixed=fixed_ip();
+    out->current=wifi_connected()?dc_find(&profiles,s_ssid):-1;
+    out->count=profiles.count;
+    for(int i=0;i<out->count;i++){
+        saved_pair_t *v=&profiles.entries[i];
+        strlcpy(out->rows[i].ssid,v->ssid,sizeof(out->rows[i].ssid));
+        out->rows[i].protected_net=v->pass[0]!=0;
+        out->rows[i].wpa3=v->wpa3;
+    }
+    xSemaphoreGive(rescue_lock);
+    return true;
+}
+
+const char *wifi_saved_edit(const char *action,const char *ssid,const char *pass,bool wpa3)
+{
+    if(!rescue_lock || xSemaphoreTake(rescue_lock,0)!=pdTRUE)return "换网中，请稍后重试";
+    const char *err=NULL;
+    dc_profiles_t next=profiles;
+    int i=dc_find(&next,ssid);
+    bool save=true;
+    if(s_rescue_up || s_trial || rescue_request || requested>=0)err="请等换网结束后操作";
+    else if(!*ssid || strlen(ssid)>32)err="网络名称长度不正确";
+    else if(!strcmp(action,"save")){
+        size_t n=strlen(pass);
+        if(!strcmp(ssid,s_ssid))err="当前网络请通过换网热点试连后修改";
+        else if(n<8 || n>63)err="备用网络需要 8–63 字节的密码";
+        else if(i>=0 && next.entries[i].wpa3 && !wpa3)err="原网络仅限 WPA3，如要更改请先删除";
+        else{
+            saved_pair_t v={.wpa3=wpa3};
+            strlcpy(v.ssid,ssid,sizeof(v.ssid));
+            strlcpy(v.pass,pass,sizeof(v.pass));
+            if(!dc_put(&next,&v,false))err="最多 4 个网络，请先删除不用的网络";
+            explicit_bzero(&v,sizeof(v));
+        }
+    }else if(i<0)err="未找到该网络，请刷新";
+    else if(!strcmp(action,"remove")){
+        if(!strcmp(ssid,s_ssid) || next.count==1)err="不能删除当前网络或唯一网络";
+        else dc_remove(&next,i);
+    }else if(!strcmp(action,"prefer")){
+        saved_pair_t v=next.entries[i];
+        if(!v.pass[0])err="仅加密网络可设为自动连接的首选";
+        else dc_put(&next,&v,true);
+        explicit_bzero(&v,sizeof(v));
+    }else if(!strcmp(action,"trial")){
+        save=false;
+        if(fixed_ip() || !strcmp(ssid,s_ssid) || !next.entries[i].pass[0] ||
+           dc_find(&profiles,s_ssid)!=0)err="请从使用 DHCP 的首选网络试连加密备用网络";
+        else { requested=i;request_at=now_ms(); }
+    }else err="未知操作";
+    if(!err && save && persist_profiles(&next)!=ESP_OK)err="配置未能保存，请检查存储";
+    explicit_bzero(&next,sizeof(next));
+    xSemaphoreGive(rescue_lock);
+    return err;
+}
+
+static uint8_t stronger_profiles(int current)
+{
+    wifi_scan_config_t scan={0};
+    scan.scan_time.active.min=35;
+    scan.scan_time.active.max=75;
+    if(esp_wifi_scan_start(&scan,true)!=ESP_OK)return 0;
+    wifi_ap_record_t ap;
+    uint8_t strong=0;
+    while(esp_wifi_scan_get_ap_record(&ap)==ESP_OK){
+        if(ap.rssi<DC_RETURN_DBM)continue;
+        int i=dc_find(&profiles,(const char *)ap.ssid);
+        if(i<0 || i>=current)continue;
+        const saved_pair_t *v=&profiles.entries[i];
+        if(v->pass[0] && dc_matches(ap.authmode,v->pass,v->wpa3?"wpa3":"manual"))strong|=1u<<i;
+    }
+    esp_wifi_clear_ap_list();
+    return strong;
+}
+
+static void auto_roam(uint32_t tick)
+{
+    int current=dc_find(&profiles,s_ssid);
+    bool online=wifi_connected();
+    int target=-1;
+    if(requested>=0){
+        if(tick-request_at<1800u)return; // let the HTTP response leave before switching
+        target=requested;
+        requested=-1;
+        if(!online || current!=0 || fixed_ip())return;
+    }else{
+        if(!dc_due(&roam,online,current,tick) || fixed_ip())return;
+        uint8_t seen=online?stronger_profiles(current):0;
+        if(online!=wifi_connected())return;
+        target=dc_next(&roam,&profiles,current,online,seen,tick);
+    }
+    if(target<0 || target>=profiles.count || target==current)return;
+    const saved_pair_t *v=&profiles.entries[target];
+    bool ok=switch_locked(v->ssid,v->pass,v->wpa3?"wpa3":"manual",NULL,false);
+    roam.checked=now_ms();
+    roam.online=wifi_connected();
+    roam.candidate=-1;
+    if(!ok)dc_failed(&roam,target,roam.checked);
 }

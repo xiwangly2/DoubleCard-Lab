@@ -8,7 +8,7 @@ async function main(){
   const form={elements:{ssid,pass,auth},querySelector:by};
   const document={createElement:element,createDocumentFragment:element};
   let tick,scans=0;
-  const context={document,setInterval:cb=>{tick=cb},fetch:async()=>({ok:true,json:async()=>{
+  const context={document,clearInterval(){},setInterval:cb=>{tick=cb},fetch:async()=>({ok:true,json:async()=>{
     scans++;
     return ['wpa3','open','enterprise','mixed','wpa2'].map((mode,i)=>({mode,ssid:i===1?'guest':'ap',rssi:-30-i}));
   }})};
@@ -27,6 +27,13 @@ async function main(){
   ssid.input();assert.equal(auth.value,'manual');
   tick();assert.equal(scans,1);
   await by('.wlRefresh').onclick();assert.equal(scans,2);
+  const savedForm={elements:{ssid,pass,auth},querySelector:by};
+  context.bindNetworks('/network/scan',savedForm,true);
+  await new Promise(r=>setImmediate(r));
+  assert(by('.wlList').children[1].disabled);
+  context.bindNetworks('/network/scan',savedForm,true);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(scans,4);
   console.log('PASS network selection, open, protected, manual, rescan and disabled auth');
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

@@ -32,6 +32,12 @@ Save DoubleCard-offline.html to your computer and open it in desktop Chrome or E
 
 The wizard and recovery page scan nearby networks every 15 seconds until selection. Select an open, WPA2, mixed WPA2/WPA3 or WPA3 personal network, or enter a hidden SSID. Enterprise, WEP and OWE networks are unsupported. Captive portal detection depends on the phone. Both QR codes are generated locally.
 
+### Saved networks and SIM alerts
+
+In Device → Change Wi-Fi, save up to four networks. The previous router remains first after upgrade. Add your phone hotspot as a backup and use the trial button to test it. DHCP enables failover after about 12 seconds without an address. On a backup network the device checks for higher-priority networks every 30 seconds. Two consecutive compatible observations at −75 dBm or better trigger a return. Automatic roaming skips open targets. Successful manual recovery promotes the selected network.
+
+SIM status notifications distinguish confirmed card detection changes, locked or faulty cards, and a readable card without network service. Missing SIM reports can also indicate poor contact. Signal quality alone cannot prove removal. Offline status changes are coalesced in memory per slot. See the [API notes](idf/docs/remote-api-v1.md).
+
 ### Buttons and recovery without a computer
 
 During normal operation, tapping BOOT has no effect. Hold BOOT for about 5 seconds to start recovery. When booting without a router, wait about 30 seconds before holding the button. RESET (EN) restarts the controller and retains saved configuration and inbox records. Holding BOOT while tapping RESET selects download mode. Release BOOT and tap RESET to resume normal startup. Keep hands off both buttons during a write.

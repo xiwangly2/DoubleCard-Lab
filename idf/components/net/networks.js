@@ -1,5 +1,6 @@
 /* Runs locally on the configuration AP. SSIDs are always rendered as text. */
-function bindNetworks(path,form){
+function bindNetworks(path,form,protectedOnly=false){
+  if(form._restartScan){form._restartScan();return}
   const list=form.querySelector('.wlList'),refresh=form.querySelector('.wlRefresh');
   const state=form.querySelector('.wlInfo'),ssid=form.elements.ssid;
   const pass=form.elements.pass, auth=form.elements.auth,open=form.querySelector('.wlOpen');
@@ -37,7 +38,7 @@ function bindNetworks(path,form){
         b.type='button';b.dataset.name=ap.ssid;b.dataset.mode=ap.mode;
         const label=document.createElement('span'),detail=document.createElement('small');
         label.textContent=ap.ssid;
-        b.disabled=!['open','wpa2','mixed','wpa3'].includes(ap.mode);
+        b.disabled=(protectedOnly && ap.mode==='open')||!['open','wpa2','mixed','wpa3'].includes(ap.mode);
         detail.textContent=(names[ap.mode]||'未知')+' · '+ap.rssi+' dBm'+(b.disabled?' · 不支持':'');
         b.setAttribute('aria-pressed',String(ap.ssid===ssid.value&&ap.mode===auth.value));
         b.append(label,detail);b.onclick=()=>choose(ap);fragment.append(b);
@@ -48,6 +49,10 @@ function bindNetworks(path,form){
     finally{loading=false;refresh.disabled=false;refresh.textContent='重新扫描'}
   }
   refresh.onclick=scan;
-  scan();
-  const timer=setInterval(()=>{if(form.hidden){clearInterval(timer);return}if(!ssid.value)scan()},15000);
+  let timer;
+  form._restartScan=()=>{
+    clearInterval(timer);setMode('manual');scan();
+    timer=setInterval(()=>{if(form.hidden){clearInterval(timer);return}if(!ssid.value)scan()},15000);
+  };
+  form._restartScan();
 }

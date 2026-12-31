@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "core/board.h"
+#include "modem/sim_watch.h"
 #include "esp_err.h"
 #include "modem/at_client.h"
 
@@ -73,6 +74,7 @@ bool modem_busy_stalled(int slot);
 
 typedef struct {
     bool at_ok;      /* 模组是否响应 AT */
+    dc_card_t card;  /* 模组读卡状态，与基站注册分开 */
     bool sim_ready;  /* AT+CPIN? 是否 READY */
     bool registered; /* CREG 或 CEREG 为 1(本地)/5(漫游) */
     bool flight;     /* 用户手动开启了飞行模式（CFUN=4），守护不介入 */
@@ -88,15 +90,15 @@ bool modem_registered(int slot);
 
 typedef enum {
     MODEM_NET_FAILED = 0, /* 射频/软/硬重启多轮都救不回来：此时才通知用户 */
+    MODEM_SIM_STATUS,
     MODEM_NET_RESTORED,   /* 发过失败通知后又自动恢复 */
 } modem_net_event_t;
 
-typedef void (*modem_net_cb_t)(int slot, modem_net_event_t ev, const char *detail);
+typedef bool (*modem_net_cb_t)(int slot, modem_net_event_t ev, const char *detail);
 
 /**
  * 注册网络事件回调。
- * 日常掉线→自动重连只写日志，不触发回调；回调仅在「多轮自愈失败」和
- * 「失败后恢复」时发生，避免频繁打扰。
+ * 持续读卡变化、网络状态变化和自愈结果按卡上报。Wi-Fi 未连接时返回 false。
  *
  * 回调带 slot（按卡上抛；单卡固定 0）。
  */

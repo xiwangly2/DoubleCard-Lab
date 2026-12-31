@@ -11,9 +11,8 @@
  *   3. 硬重启：EN 引脚断电，彻底复位模组
  * 三级都失败 → 5 分钟后从第 1 级重新开始，避免无 SIM 卡时无休止地断电。
  *
- * 通知策略：日常掉线→重连只写日志；只有连续 NETMON_ALERT_ROUNDS(5) 轮
- * （每轮含一次飞行模式重启 + 软/硬重启）都失败时才回调上层发一次通知
- * （含掉线起始时间），恢复后再发一条恢复通知。
+ * 读卡与驻网分开确认。无卡、锁卡或读卡故障时暂停射频重启。
+ * 普通变化按状态通知，多轮自愈失败仍有独立告警。
  *
  * 所有状态在 modem_ctx_t 里（每个 slot 一份），每个 slot 各起一个 netmon 任务；
  * 单卡 profile 只有 slot0，双卡 profile 为 netmon0/netmon1。
@@ -74,7 +73,7 @@ static void csq_text(int csq, char *out, size_t cap)
     if (csq < 0) {
         snprintf(out, cap, "信号未知");
     } else if (csq == 99) {
-        snprintf(out, cap, "无信号");
+        snprintf(out, cap, "信号未知");
     } else {
         snprintf(out, cap, "信号 %d", csq);
     }
@@ -144,13 +143,14 @@ static void net_check(modem_ctx_t *ctx, modem_reg_t *r)
     }
 
     resp = modem_at(ctx->port->slot, "AT+CPIN?", 4000);
-    r->sim_ready = resp && strstr(resp, "READY");
+    r->card=dc_card_parse(resp);
+    r->sim_ready=r->card==CARD_READY;
     free(resp);
 
     int creg = query_reg(ctx, "AT+CREG?", "+CREG:");
     int cereg = query_reg(ctx, "AT+CEREG?", "+CEREG:");
     r->stat = cereg >= 0 ? cereg : creg;
-    r->registered = creg == 1 || creg == 5 || cereg == 1 || cereg == 5;
+    r->registered = r->sim_ready && (creg == 1 || creg == 5 || cereg == 1 || cereg == 5);
 
     resp = modem_at(ctx->port->slot, "AT+CSQ", 4000);
     if (resp) {
@@ -243,7 +243,7 @@ static bool rf_cycle(modem_ctx_t *ctx)
      * 所以先等 SIM 就绪，再多等几秒再配置。 */
     for (int i = 0; i < 10; i++) {
         char *sim = modem_at(ctx->port->slot, "AT+CPIN?", 3000);
-        bool ready = sim && strstr(sim, "READY");
+        bool ready = dc_card_parse(sim)==CARD_READY;
         free(sim);
         if (ready) {
             break;
@@ -285,6 +285,19 @@ static int offline_minutes(int64_t up_s)
     return (int)((now_s > up_s ? now_s - up_s : 0) / 60);
 }
 
+static const char *change_text(dc_sim_change_t change,const modem_reg_t *r)
+{
+    switch(change){
+    case SIM_LOST: return "模组连续两次未检测到 SIM 卡，请检查卡槽和接触情况。";
+    case SIM_SEEN: return r->registered?"SIM 卡已重新就绪，蜂窝网络已注册。":"SIM 卡已重新就绪，正在等待网络注册。";
+    case SIM_PIN_REQUIRED: return "SIM 卡已锁定，请检查 PIN 或 PUK 状态。";
+    case SIM_IO_ERROR: return "模组报告 SIM 读取异常，请检查卡片或触点。";
+    case SIM_UNREGISTERED: return r->stat==3?"SIM 卡已就绪，运营商拒绝注册。":"SIM 卡已就绪，暂未注册蜂窝网络，请检查信号或运营商服务。";
+    case SIM_BACK: return "SIM 卡已就绪，蜂窝网络已恢复注册。";
+    default: return "";
+    }
+}
+
 static void netmon_task(void *arg)
 {
     modem_ctx_t *ctx = arg;
@@ -297,12 +310,25 @@ static void netmon_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
 
+    dc_sim_watch_t watch={0};
+    dc_sim_change_t pending=SIM_SILENT;
     while (1) {
         modem_reg_t r;
         net_check(ctx, &r);
         char csq[24];
         csq_text(r.csq, csq, sizeof(csq));
 
+        bool paused=r.flight || modem_busy(slot) || !modem_init_done(slot);
+        dc_sim_change_t change=dc_observe(&watch,r.card,r.registered,r.stat,paused);
+        if(change!=SIM_SILENT){
+            MODEM_LOG_LINE(slot,"[SIM] %s",change_text(change,&r));
+            if(change==SIM_SEEN)ctx->sms_cfg_dirty=true;
+            if(change!=SIM_BACK || !ctx->alerted)pending=change;
+        }
+        // Keep only the latest confirmed change per slot while Wi-Fi is down.
+        if(!paused && r.card!=CARD_UNKNOWN && r.card!=CARD_BUSY &&
+           watch.candidate==SIM_UNSURE && pending!=SIM_SILENT && ctx->net_cb &&
+           ctx->net_cb(slot,MODEM_SIM_STATUS,change_text(pending,&r)))pending=SIM_SILENT;
         if (r.flight) {
             if (!ctx->flight_logged) {
                 MODEM_LOG_LINE(ctx->port->slot, "飞行模式已开启，暂停基站检测（关闭飞行模式后自动恢复）");
@@ -311,7 +337,7 @@ static void netmon_task(void *arg)
             }
             ctx->fail = 0;
             ctx->weak = 0;
-            vTaskDelay(pdMS_TO_TICKS(NETMON_INTERVAL_MS));
+            ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(NETMON_INTERVAL_MS));
             continue;
         }
         if (ctx->flight_logged) {
@@ -319,6 +345,22 @@ static void netmon_task(void *arg)
             ctx->flight_logged = false;
         }
 
+        if(!paused && (r.card==CARD_MISSING || r.card==CARD_LOCKED || r.card==CARD_ERROR)){
+            if(r.card==CARD_LOCKED)modem_try_unlock_sim(slot);
+            ctx->registered=false;
+            modem_set_ready(slot,false);
+            led_set_slot(slot,true);
+            ctx->fail=ctx->step=ctx->round=ctx->weak=0;
+            ctx->offline_up=0;
+            ctx->alerted=false;
+            vTaskDelay(pdMS_TO_TICKS(3000));
+            ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(watch.candidate?1000:12000));
+            continue;
+        }
+        if(!paused && watch.candidate!=SIM_UNSURE && watch.candidate!=SIM_NO_SERVICE){
+            vTaskDelay(pdMS_TO_TICKS(4000));
+            continue;
+        }
         /* 已注册但连续读不到信号：注册状态是卡死前的残留值，需要重启射频 */
         if (r.registered && r.csq == 99) {
             if (++ctx->weak >= 3) {
@@ -361,7 +403,7 @@ static void netmon_task(void *arg)
             ctx->fail = 0;
             ctx->step = 0;
             ctx->round = 0;
-            ctx->weak = 0;
+            if(r.csq!=99)ctx->weak=0;
             ctx->busy_logged = false;
             ctx->busy_timeout_logged = false;
             ctx->offline_up = 0;
@@ -370,14 +412,14 @@ static void netmon_task(void *arg)
             ctx->registered = true;
             modem_set_ready(slot, true);
             led_set_slot(slot, false);
-            vTaskDelay(pdMS_TO_TICKS(NETMON_INTERVAL_MS));
+            ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(NETMON_INTERVAL_MS));
             continue;
         }
 
         /* 两条注册查询都无应答（固件不支持）时不下结论，只记日志 */
-        if (r.at_ok && r.stat < 0) {
-            MODEM_LOG_LINE(ctx->port->slot, "无法查询注册状态（CREG/CEREG 无应答），跳过本轮检测");
-            vTaskDelay(pdMS_TO_TICKS(NETMON_INTERVAL_MS));
+        if (r.at_ok && (r.stat < 0 || !r.sim_ready)) {
+            MODEM_LOG_LINE(ctx->port->slot, "SIM 或网络状态暂时无法确认，跳过本轮检测");
+            ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(NETMON_INTERVAL_MS));
             continue;
         }
 
@@ -387,7 +429,7 @@ static void netmon_task(void *arg)
                  reg_text(r.stat), csq);
 
         if (ctx->fail < NETMON_CONFIRM) {
-            vTaskDelay(pdMS_TO_TICKS(NETMON_INTERVAL_MS));
+            ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(NETMON_INTERVAL_MS));
             continue;
         }
 
@@ -413,7 +455,7 @@ static void netmon_task(void *arg)
                 MODEM_LOG_LINE(ctx->port->slot, "模组正忙（切卡等操作进行中），守护暂停自愈");
                 ctx->busy_logged = true;
             }
-            vTaskDelay(pdMS_TO_TICKS(NETMON_INTERVAL_MS));
+            ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(NETMON_INTERVAL_MS));
             continue;
         }
         if (stalled) {

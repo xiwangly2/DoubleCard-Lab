@@ -4,20 +4,35 @@
 <style>
 *{box-sizing:border-box}body{margin:0;padding:26px 16px;background:#eef6f5;color:#193a40;font:15px/1.65 system-ui,sans-serif}main{margin:0 auto;max-width:480px}a{color:#076d66}h1{font-size:25px}section,form{background:white;border:1px solid #d8e7e4;border-radius:18px;padding:20px;margin:14px 0}h2{font-size:19px;margin:0 0 10px}b{font:700 18px monospace;user-select:all;color:#146e66}label{display:block;margin:14px 0}input,button{font:inherit;font-size:16px;width:100%;padding:11px;border:1px solid #b6d5d1;border-radius:10px;margin-top:4px}button{background:#076d66;color:white;cursor:pointer}button:disabled{opacity:.55}p{margin:10px 0}#state{color:#7e4513}
 .wlTop,.wlList button{display:flex;align-items:center;justify-content:space-between;gap:8px}.wlTop{margin:12px 0 6px}.wlTop button{width:auto;padding:5px 10px;margin:0;font-size:13px}.wlList{max-height:192px;overflow:auto;border-radius:9px}.wlList button{background:#f3f7f7;border:1px solid #d9e7e5;color:#173338;padding:9px 10px;margin:3px 0;font-size:14px;text-align:left}.wlList button[aria-pressed=true]{border-color:#08766e;background:#def6eb}.wlList span{overflow-wrap:anywhere}.wlList small{color:#476560;white-space:nowrap;margin:0;font-size:12px}.wlList button:disabled{opacity:.55;cursor:not-allowed}.wlOpen{width:17px;height:17px;margin:0 6px 0 0;vertical-align:middle}[hidden]{display:none!important}
+#saved article{border-top:1px solid #e3eae8;padding:12px 0;overflow-wrap:anywhere}
+#saved strong{display:block;color:#153a40}#saved small{color:#51706b}
+#saved button,#add{width:auto;padding:7px 12px;font-size:14px;margin:8px 8px 0 0}
+#saved button{background:#ecf5f3;color:#076d66}#saved .remove{color:#9a3833}
+#saved p,details{font-size:14px}#savedStatus{color:#86541d}#fixed{color:#a14819}
+#strict{width:auto}summary{cursor:pointer;color:#076d66;font-weight:bold}
 </style>
 <main><a href="/" id="home">← DoubleCard Lab</a>
 <h1>更换 Wi-Fi</h1>
 <p>只更换网络并改用自动获取 IP，保留双卡、收件箱、推送规则和管理密码。</p>
+<section id="saved" hidden>
+<h2>已保存的网络</h2>
+<p>最多 4 个，第一项为首选。掉线时按顺序尝试加密网络，回到首选网络附近约一分钟后自动切回。</p>
+<p id="fixed" hidden>已启用静态 IP，自动切换和试连已暂停。请先切换为 DHCP。</p>
+<div id="rows"></div>
+<button type="button" id="add">添加或更新备用网络</button>
+<p id="savedStatus" role="status"></p>
+</section>
 <section id="start" hidden>
-<h2>先记下换网热点</h2>
+<details><summary>手动换网与查看换网密码</summary>
 热点 <b id="ssid"></b><br>密码 <b id="key"></b>
 <p>请私下保存。开启后，手机连接此热点，打开 http://192.168.4.1/，用当前管理员账号登录。</p>
 <p>正常开机后按住 BOOT 约 5 秒再松开也可开启。热点最多开放 15 分钟。</p>
 <p>没有换网密码时，在可信环境按住 BOOT 约 10 秒，连接 DoubleCard-Help-XXXX 增强开放热点。只支持 OWE 手机，免输热点密码，仍需管理员登录。限时 3 分钟，期间暂停普通后台。</p>
-<button id="begin">开启换网热点</button>
+<button id="begin">开启换网热点</button></details>
 </section>
 <form id="change" method="post" hidden>
-<h2>连接新的 2.4 GHz 网络</h2>
+<h2 id="formTitle">连接新的 2.4 GHz 网络</h2>
+<p id="newFirst">成功后将该网络设为首选并保留原网络。已存满 4 个时请先在后台删除不用的网络。</p>
 <p id="helpNotice" hidden>应急换网 · 仅开放 3 分钟。请在前 2 分半内提交，时间不足时重新长按 BOOT 10 秒。请在可信环境确认连接的是增强开放热点。</p>
 <div class="wlTop"><strong>附近的 2.4 GHz 网络</strong><button class="wlRefresh" type="button">重新扫描</button></div>
 <div class="wlList" role="group" aria-label="附近网络"></div>
@@ -26,6 +41,7 @@
 <input type="hidden" name="auth" value="manual">
 <label><input type="checkbox" class="wlOpen">开放网络，无需密码</label>
 <label>Wi-Fi 密码<input name="pass" type="password" required maxlength="64" autocomplete="new-password"></label>
+<label id="only3" hidden><input type="checkbox" id="strict"> 手动输入时仅允许 WPA3</label>
 <button type="submit" id="join">试连并保存</button>
 </form>
 <section id="finish" hidden><h2>换网成功</h2><b id="addr"></b>
@@ -46,6 +62,51 @@ function finish(r){
   $('addr').textContent='http://'+r.ip+'/';$('change').reset();$('change').hidden=true;
   $('finish').hidden=false;$('state').textContent='';return true;
 }
+let managing=false,editing=false;
+async function profiles(data){
+ if(editing)return;
+ editing=true;
+ const msg=$('savedStatus');
+ try{
+  const s=await request('profiles',data);
+  if(!s.success)throw Error(s.message||s.error||'请稍后再试');
+  $('fixed').hidden=!s.fixed;
+  const host=$('rows');
+  host.replaceChildren();
+  s.networks.forEach((n,i)=>{
+   const row=document.createElement('article');
+   const name=document.createElement('strong');
+   name.textContent=(i+1)+' · '+n.ssid;
+   const status=document.createElement('small');
+   status.textContent=[i?'备用':'首选',n.current?'已连接':'',n.auth==='open'?'开放 · 不作备用':n.auth==='wpa3'?'仅 WPA3':'加密'].filter(Boolean).join(' · ');
+   row.append(name,status,document.createElement('br'));
+   function action(title,id,question){
+    const button=document.createElement('button');
+    button.type='button';button.textContent=title;button.className=id;
+    button.onclick=()=>{if(!question||confirm(question))profiles(new URLSearchParams({action:id,ssid:n.ssid}));};
+    row.append(button);
+   }
+   if(i && n.auth!=='open')action('设为首选','prefer','确认调整优先级？设备可能自动切换网络。');
+   if(i && n.auth!=='open' && !s.fixed && s.networks[0].current)action('试连','trial','管理连接会暂时中断。首选网络可用时约一分钟后自动回切。');
+   if(!n.current && s.networks.length>1)action('删除','remove','确认忘记 '+n.ssid+'？');
+   host.append(row);
+  });
+  const op=data?.get('action');
+  msg.textContent=op==='trial'?'已安排试连。首选网络信号稳定时约一分钟后回切，请稍后刷新。':op==='save'?'已保存。可点击试连验证密码。':op?'优先级列表已更新。':'';
+  if(op==='save'){$('change').reset();$('change').hidden=true;$('add').hidden=false;}
+ }catch(e){msg.textContent=e.message;}
+ finally{editing=false;}
+}
+$('add').onclick=()=>{
+ $('add').hidden=true;
+ $('change').hidden=false;$('newFirst').hidden=true;
+ $('formTitle').textContent='保存加密的备用网络';
+ $('join').textContent='保存到列表';
+ $('only3').hidden=false;$('strict').checked=false;
+ $('change').querySelector('.wlOpen').closest('label').hidden=true;
+ if(typeof bindNetworks==='function')bindNetworks('/network/scan',$('change'),true);
+ $('change').scrollIntoView({block:'start'});
+};
 request('info').then(s=>{
  if(!s.success)throw Error(s.error);
  $('state').textContent='';
@@ -54,7 +115,7 @@ request('info').then(s=>{
    $('helpNotice').hidden=!s.help;
    $('change').hidden=false;if(typeof bindNetworks==='function')bindNetworks('/network/scan',$('change'));
  }
- else{$('start').hidden=false;$('ssid').textContent=s.ssid;$('key').textContent=s.key}
+ else{managing=true;$('saved').hidden=false;profiles();$('start').hidden=false;$('ssid').textContent=s.ssid;$('key').textContent=s.key}
 }).catch(e=>$('state').textContent=e.message);
 $('begin').onclick=async()=>{
  $('begin').disabled=true;
@@ -64,6 +125,15 @@ $('begin').onclick=async()=>{
 };
 $('change').onsubmit=async e=>{
  e.preventDefault();$('join').disabled=true;
+ if(managing){
+   const body=new URLSearchParams(new FormData(e.target));
+   body.set('action','save');
+   if($('strict').checked)body.set('auth','wpa3');
+   await profiles(body);
+   $('join').disabled=false;
+   $('savedStatus').scrollIntoView({block:'center'});
+   return;
+ }
  $('state').textContent='等待分配地址，约需 20 秒。请保持连接设备热点。';
  try{
   const r=await request('replace',new URLSearchParams(new FormData(e.target)));

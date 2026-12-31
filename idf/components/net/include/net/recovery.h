@@ -54,10 +54,12 @@ static inline void dc_opened(dc_recovery_t *s, uint32_t ms, bool manual, bool he
 bool wifi_recovery_help(void);
 uint32_t wifi_help_session(void);
 bool wifi_recovery_key(char out[17]);
-void wifi_recovery_start(void);
+void wifi_recovery_start(bool (*updating)(void));
 bool wifi_recovery_on_ap(int socket_fd);
 bool wifi_recovery_open(void);
 bool wifi_recovery_active(void);
 bool wifi_recovery_busy(void);
+bool wifi_scan_acquire(void);
+void wifi_scan_release(void);
 bool wifi_switched(void);
 bool wifi_change_network(const char *ssid, const char *pass, const char *auth, char ip[16]);

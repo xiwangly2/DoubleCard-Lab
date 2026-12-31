@@ -668,7 +668,7 @@ body.chan-dirty main{padding-bottom:150px}
           <span class="tip">开启后射频关闭，无法收发短信</span>
         </div>
         <div class="row" style="margin-top:14px">
-          <a class="btn sm" href="/network">更换 Wi-Fi</a>
+          <a class="btn sm" href="/network">更换 Wi-Fi · 已保存网络</a>
           <button class="btn sm" data-act="wifi_restart">重连 WiFi</button>
           <button class="btn sm" data-act="modem_restart">软重启模组</button>
           <button class="btn sm" data-act="modem_hardreset">硬重启模组</button>
@@ -1253,12 +1253,15 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     for (var i = 1; i <= simCount(); i++) {
       if (S.sim && S.sim !== i) continue;
       var m = simMeta(i) || {}, ready = !!m.ready;
-      var sig = (typeof m.csq === 'number' && m.csq >= 0) ? (m.csq === 99 ? '无信号' : '信号 ' + m.csq) : '';
+      var card = {absent:'未检测到 SIM 卡',locked:'SIM 卡已锁定',fault:'读卡异常',pending:'SIM 初始化中',unknown:'读卡状态待确认'}[m.sim_state];
+      if(m.sim_state==='ready' && [0,2,3].includes(m.stat))card=m.stat===3?'有卡 · 注册被拒':'有卡 · 暂未注册';
+      if(card)ready=false;
+      var sig = (typeof m.csq === 'number' && m.csq >= 0) ? (m.csq === 99 ? '信号未知' : '信号 ' + m.csq) : '';
       var d = document.createElement('div');
       d.className = 'card';
       d.innerHTML = '<div class="head">' + esc(simName(i)) + '</div>' +
         '<div class="val" style="color:' + (ready ? 'var(--ok)' : 'var(--err)') + '">' +
-        (ready ? '已就绪' : '未就绪') + '</div>' +
+        (card || (ready ? '已就绪' : '未就绪')) + '</div>' +
         '<div class="sub">' + esc(m.model || '--') + (sig ? ' · ' + esc(sig) : '') +
         (m.self_phone ? ' · ' + esc(m.self_phone) : '') + '</div>' +
         '<div class="sub">' + esc(t('本次启动')) + ' · ' + esc(t('短信')) + ' ' + Number(m.received || 0) +

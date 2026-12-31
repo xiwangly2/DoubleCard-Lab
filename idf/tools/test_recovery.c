@@ -67,6 +67,8 @@ int main(void)
     assert(dc_route_allowed(false,false,true,false,"/api/v1/inbox"));
     assert(!dc_route_allowed(false,true,true,false,"/api/v1/status"));
     assert(!dc_route_allowed(true,true,false,true,"/network/start"));
+    assert(!dc_route_allowed(true,true,true,false,"/network/profiles"));
+    assert(!dc_route_allowed(true,false,false,true,"/network/profiles"));
     assert(!dc_route_allowed(true,true,true,false,"/network/replace"));
     const char *deny[]={"/sms","/api/v1/inbox","/api/v1/sms","/config","/save","/ota","/at","/network/../log","/query","/rules"};
     for(size_t i=0;i<sizeof(deny)/sizeof(deny[0]);++i) {

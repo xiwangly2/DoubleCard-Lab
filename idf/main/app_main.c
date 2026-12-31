@@ -40,20 +40,19 @@ static void on_net_event(heartbeat_event_t ev, const char *ip)
     }
 }
 
-/**
- * 模组自愈结果：只有「多轮重启仍连不上」和「之后恢复」才发通知，
- * 日常掉线重连不打扰用户（只在日志里记录）。
- */
-static void on_modem_event(int slot, modem_net_event_t ev, const char *detail)
+/* Confirmed per-slot changes and prolonged recovery failures. */
+static bool on_modem_event(int slot, modem_net_event_t ev, const char *detail)
 {
+    if (ev==MODEM_SIM_STATUS && !wifi_connected())return false;
     char url[48];
     snprintf(url, sizeof(url), "http://%s/", wifi_ip());
     char body[288];
     snprintf(body, sizeof(body), "%s\n设备地址: %s", detail ? detail : "", url);
     /* 双卡时 notify_system_ex(slot) 会在标题/正文前加 [标签]/[卡N]；
      * 单卡 profile 不产生前缀，正文与 P4 之前保持一致。 */
-    const char *title = ev == MODEM_NET_FAILED ? "4G 网络无法自动重连" : "4G 网络已恢复";
+    const char *title = ev==MODEM_SIM_STATUS ? "SIM 卡状态变化" : ev == MODEM_NET_FAILED ? "4G 网络无法自动重连" : "4G 网络已恢复";
     notify_system_ex(slot, title, body, PUSH_FILTER_ALL);
+    return true;
 }
 
 typedef struct {
@@ -173,7 +172,7 @@ void app_main(void)
     esp_err_t err = wifi_start(12000);
     if (err == ESP_OK || err == ESP_ERR_TIMEOUT) {
         web_server_start();
-        wifi_recovery_start();
+        wifi_recovery_start(ota_busy);
     }
     if (err == ESP_ERR_TIMEOUT) {
         log_line("Wi-Fi 离线，双卡继续收信，恢复后补发");

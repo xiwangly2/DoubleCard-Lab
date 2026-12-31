@@ -1221,9 +1221,9 @@ esp_err_t handler_status(httpd_req_t *req)
         health_inbound(i, &received, &calls);
         sbuf_printf(&out, "\",\"received\":%u,\"calls\":%u,", (unsigned)received, (unsigned)calls);
         sbuf_printf(&out, "\"present\":%s,\"ready\":%s,\"stat\":%d,\"csq\":%d,"
-                          "\"sim_ready\":%s,\"model\":\"",
+                          "\"sim_ready\":%s,\"sim_state\":\"%s\",\"model\":\"",
                     modem_init_done(i) ? "true" : "false", modem_ready(i) ? "true" : "false",
-                    r.stat, r.csq, r.sim_ready ? "true" : "false");
+                    r.stat, r.csq, r.sim_ready ? "true" : "false",dc_card_name(r.card));
         util_json_escape(&out, modem_model(i));
         sbuf_append(&out, "\",\"self_phone\":\"");
         util_json_escape(&out, sim_self[i]);
@@ -1330,7 +1330,7 @@ esp_err_t handler_config(httpd_req_t *req)
 
 /* ---- 启动 ---- */
 typedef esp_err_t (*web_route_t)(httpd_req_t *);
-enum { DC_ROUTES = 48 };
+enum { DC_ROUTES = 52 };
 static web_route_t handlers[DC_ROUTES];
 static size_t route_count;
 
@@ -1393,6 +1393,8 @@ esp_err_t web_server_start(void)
     register_uri(s_server, "/network/scan", HTTP_GET, handler_network);
     register_uri(s_server, "/networks.js", HTTP_GET, handler_network);
     register_uri(s_server, "/network/info", HTTP_GET, handler_network);
+    register_uri(s_server, "/network/profiles", HTTP_GET, handler_network);
+    register_uri(s_server, "/network/profiles", HTTP_POST, handler_network);
     register_uri(s_server, "/network/start", HTTP_POST, handler_network);
     register_uri(s_server, "/network/replace", HTTP_POST, handler_network);
     register_uri(s_server, "/tools", HTTP_GET, handler_root);
